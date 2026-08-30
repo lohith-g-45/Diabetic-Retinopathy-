@@ -1,0 +1,174 @@
+import 'package:flutter/material.dart';
+
+import '../db/database_helper.dart';
+import '../models/patient.dart';
+import '../services/auth_service.dart';
+import 'add_patient_screen.dart';
+import 'login_screen.dart';
+import 'patient_detail_screen.dart';
+
+class DashboardScreen extends StatefulWidget {
+  const DashboardScreen({super.key});
+
+  @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  List<Patient> _patients = [];
+  bool _isLoading = true;
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPatients();
+  }
+
+  Future<void> _loadPatients() async {
+    setState(() => _isLoading = true);
+    final patients = _query.isEmpty
+        ? await DatabaseHelper.instance.getAllPatients()
+        : await DatabaseHelper.instance.searchPatientsByName(_query);
+    if (!mounted) return;
+    setState(() {
+      _patients = patients;
+      _isLoading = false;
+    });
+  }
+
+  void _onSearchChanged(String value) {
+    _query = value;
+    _loadPatients();
+  }
+
+  String _initialsFor(String name) {
+    final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return (parts.first[0] + parts.last[0]).toUpperCase();
+  }
+
+  Future<void> _openAddPatient() async {
+    final added = await Navigator.of(context).push<Patient>(
+      MaterialPageRoute(builder: (_) => const AddPatientScreen()),
+    );
+    if (added != null) {
+      _loadPatients();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Patient added successfully')),
+      );
+    }
+  }
+
+  Future<void> _openPatientDetail(Patient patient) async {
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => PatientDetailScreen(patient: patient)),
+    );
+    // Refresh regardless of how the screen was left — an edit made there
+    // (name/age/gender) should be reflected in this list too.
+    _loadPatients();
+    if (result == 'deleted') {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Patient deleted')),
+      );
+    }
+  }
+
+  Future<void> _signOut() async {
+    await AuthService.instance.signOut();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (route) => false,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final email = AuthService.instance.getCurrentUser()?.email ?? 'doctor';
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Patients'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout),
+            tooltip: 'Sign out ($email)',
+            onPressed: _signOut,
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: TextField(
+              decoration: InputDecoration(
+                hintText: 'Search patients by name',
+                prefixIcon: const Icon(Icons.search),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(30),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+              onChanged: _onSearchChanged,
+            ),
+          ),
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : _patients.isEmpty
+                    ? const Center(child: Text('No patients yet. Tap + to add one.'))
+                    : ListView.builder(
+                        padding: const EdgeInsets.only(top: 8, bottom: 80),
+                        itemCount: _patients.length,
+                        itemBuilder: (context, index) {
+                          final patient = _patients[index];
+                          final colorScheme = Theme.of(context).colorScheme;
+                          return Card(
+                            child: ListTile(
+                              leading: CircleAvatar(
+                                backgroundColor: colorScheme.primaryContainer,
+                                child: Text(
+                                  _initialsFor(patient.name),
+                                  style: TextStyle(
+                                    color: colorScheme.onPrimaryContainer,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              title: Text(
+                                patient.name,
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Chip(
+                                    label: Text('${patient.age} yrs • ${patient.gender}'),
+                                    visualDensity: VisualDensity.compact,
+                                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                ),
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => _openPatientDetail(patient),
+                            ),
+                          );
+                        },
+                      ),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _openAddPatient,
+        tooltip: 'Add Patient',
+        child: const Icon(Icons.add),
+      ),
+    );
+  }
+}

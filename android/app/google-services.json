@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "274723855791",
+    "project_id": "dr-screening-app-5f721",
+    "storage_bucket": "dr-screening-app-5f721.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:274723855791:android:42da8de65c64fcdb39635a",
+        "android_client_info": {
+          "package_name": "com.example.dr_screening_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDZcIYK5aya78lPfMstv9pUk_0MVKltKdw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
