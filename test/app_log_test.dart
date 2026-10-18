@@ -31,6 +31,28 @@ void main() {
     expect(lines, hasLength(3));
   });
 
+  test('a database error is logged without its SQL statement or parameters (patient data)', () {
+    AppLog.debugModeOverride = true;
+    final dbError = Exception(
+      'SqfliteFfiException(sqlite_error: 1811, constraint failed (code 1811)\n'
+      '  Causing statement: INSERT INTO patients (name, phone) VALUES (?, ?), parameters: Asha Rao, 9000000001, firebase-uid-123)\n'
+      "  sql 'INSERT INTO patients ...' args [Asha Rao, 9000000001]",
+    );
+    AppLog.w('save new patient', error: dbError);
+    final out = lines.join(' | ');
+    expect(out, contains('constraint failed'));
+    expect(out, isNot(contains('Asha Rao')));
+    expect(out, isNot(contains('9000000001')));
+    expect(out, isNot(contains('firebase-uid-123')));
+    expect(out, isNot(contains('INSERT INTO')));
+  });
+
+  test('a very long error message is cut short', () {
+    AppLog.debugModeOverride = true;
+    AppLog.w('op', error: 'x' * 1000);
+    expect(lines.single.length, lessThan(260));
+  });
+
   test('release mode prints nothing at all', () {
     AppLog.debugModeOverride = false;
     AppLog.w('save visit', error: StateError('disk full'), stack: StackTrace.current);
