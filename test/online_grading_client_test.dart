@@ -7,74 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:dr_screening_app/services/online_grading_client.dart';
 
-/// Not a real key: only used to check that the client sends X-API-Key to the
-/// local fake server.
-const _fakeKey = 'fake-local-test-key';
-
-const _goodBody = {
-  'predictions': {
-    'No DR': 0.05,
-    'Mild': 0.10,
-    'Moderate': 0.60,
-    'Severe': 0.15,
-    'Proliferative': 0.10,
-  },
-  'top_class': 'Moderate',
-  'model_version': 'v1-qwk0.80',
-};
-
-class RecordedRequest {
-  RecordedRequest(this.method, this.path, this.headers, this.body);
-  final String method;
-  final String path;
-  final HttpHeaders headers;
-  final Uint8List body;
-}
-
-/// A local HTTP server standing in for the real one.
-class FakeServer {
-  FakeServer._(this._server);
-  final HttpServer _server;
-  final List<RecordedRequest> requests = [];
-
-  /// Decide what to send for each request.
-  Future<void> Function(HttpRequest request, HttpResponse response) handler =
-      (req, res) async {
-    res.statusCode = 200;
-    res.headers.contentType = ContentType.json;
-    res.write(jsonEncode(_goodBody));
-  };
-
-  static Future<FakeServer> start() async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final fake = FakeServer._(server);
-    server.listen((request) async {
-      final body = await request.fold<BytesBuilder>(BytesBuilder(), (b, chunk) => b..add(chunk));
-      fake.requests.add(RecordedRequest(request.method, request.uri.path, request.headers, body.toBytes()));
-      final response = request.response;
-      try {
-        await fake.handler(request, response);
-      } catch (_) {
-        // client went away (e.g. after a timeout); nothing to do
-      }
-      try {
-        await response.close();
-      } catch (_) {}
-    });
-    return fake;
-  }
-
-  String get baseUrl => 'http://${_server.address.address}:${_server.port}';
-  int get port => _server.port;
-  Future<void> stop() => _server.close(force: true);
-
-  void replyStatus(int status, [String body = '']) {
-    handler = (req, res) async {
-      res.statusCode = status;
-      res.write(body);
-    };
-  }
-}
+import 'support/fake_grading_server.dart';
 
 void main() {
   late FakeServer server;
@@ -84,7 +17,7 @@ void main() {
   setUp(() async => server = await FakeServer.start());
   tearDown(() async => server.stop());
 
-  OnlineGradingClient client({String? key = _fakeKey, Duration? timeout, String? base}) =>
+  OnlineGradingClient client({String? key = fakeApiKey, Duration? timeout, String? base}) =>
       OnlineGradingClient(baseUrl: base ?? server.baseUrl, apiKey: key, timeout: timeout);
 
   test('200: parsed into a typed success, and the request has the right shape', () async {
@@ -100,7 +33,7 @@ void main() {
     final r = server.requests.single;
     expect(r.method, 'POST');
     expect(r.path, '/predict');
-    expect(r.headers.value('x-api-key'), _fakeKey);
+    expect(r.headers.value('x-api-key'), fakeApiKey);
     expect(r.headers.contentType?.mimeType, 'multipart/form-data');
     final text = latin1.decode(r.body);
     expect(text, contains('name="file"'));
@@ -150,10 +83,10 @@ void main() {
         'top_class': 'No DR',
         'model_version': 'v',
       }),
-      'unknown top class': jsonEncode({..._goodBody, 'top_class': 'Banana'}),
+      'unknown top class': jsonEncode({...goodGradeBody, 'top_class': 'Banana'}),
       'non-numeric probability': jsonEncode({
-        ..._goodBody,
-        'predictions': {..._goodBody['predictions']! as Map, 'Mild': 'high'},
+        ...goodGradeBody,
+        'predictions': {...goodGradeBody['predictions']! as Map, 'Mild': 'high'},
       }),
     };
     bad.forEach((name, body) {
@@ -170,7 +103,7 @@ void main() {
     server.handler = (req, res) async {
       await Future<void>.delayed(const Duration(seconds: 3));
       res.statusCode = 200;
-      res.write(jsonEncode(_goodBody));
+      res.write(jsonEncode(goodGradeBody));
     };
     final sw = Stopwatch()..start();
     final r = await client(timeout: const Duration(milliseconds: 400)).grade(payload);
@@ -226,3 +159,4 @@ void main() {
     expect(await c.grade(payload), isA<OnlineNotConfigured>());
   });
 }
+
