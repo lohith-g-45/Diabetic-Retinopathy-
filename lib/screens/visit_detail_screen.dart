@@ -7,6 +7,7 @@ import '../models/diagnosis.dart';
 import '../models/image_record.dart';
 import '../models/visit.dart';
 import '../utils/date_format.dart';
+import '../widgets/online_grading_card.dart';
 
 typedef _VisitData = ({List<ImageRecord> images, Diagnosis? diagnosis});
 
@@ -183,6 +184,15 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
                     child: Text('No diagnosis recorded for this visit.'),
                   ),
                 ),
+              // Online detailed grading sits BELOW the unchanged offline result.
+              if (diagnosis != null && images.isNotEmpty && images.first.id != null) ...[
+                const SizedBox(height: 8),
+                OnlineGradingCard(
+                  imageId: images.first.id!,
+                  imagePath: images.first.localFilePath,
+                  diagnosis: diagnosis,
+                ),
+              ],
               if (images.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Padding(
