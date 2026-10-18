@@ -7,6 +7,7 @@ import '../db/database_helper.dart';
 import '../models/diagnosis.dart';
 import '../services/online_grading_client.dart';
 import '../services/online_grading_service.dart';
+import '../services/uncertainty_check.dart' show kOnlineLowConfidenceBelow;
 
 /// After this long without an answer the card explains that the free server
 /// may be waking up.
@@ -276,7 +277,8 @@ class OnlineGradingCardView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          d.topClass,
+          // Below 50% the top class is a best guess, not a confident answer.
+          _topProbability(d) < kOnlineLowConfidenceBelow ? 'Most likely: ${d.topClass}' : d.topClass,
           key: const Key('online-card-top-class'),
           style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
         ),
@@ -319,6 +321,17 @@ class OnlineGradingCardView extends StatelessWidget {
         ],
       ],
     );
+  }
+
+  /// Highest of the five class probabilities (a missing class counts as 0, as
+  /// in the bars).
+  static double _topProbability(OnlineCardDone d) {
+    var top = 0.0;
+    for (final name in onlineClassNames) {
+      final p = d.probabilities[name] ?? 0;
+      if (p > top) top = p;
+    }
+    return top;
   }
 
   Widget _bar(BuildContext context, String name, double p, bool isTop) {
@@ -374,6 +387,7 @@ class OnlineGradingCard extends StatefulWidget {
     this.service,
     this.loadDiagnosis,
     this.now,
+    this.onResolved,
   });
 
   final int imageId;
@@ -389,6 +403,13 @@ class OnlineGradingCard extends StatefulWidget {
   /// Clock, injectable for tests.
   final DateTime Function()? now;
 
+  /// Called (after the frame, never during build) whenever the online result
+  /// shown by this card changes: with the five probabilities in the order of
+  /// [onlineClassNames] when a stored or live result is shown, and with null
+  /// when the card shows anything else (waiting, failed, off, not graded).
+  /// Nothing is reported while the card has never shown a result.
+  final ValueChanged<List<double>?>? onResolved;
+
   @override
   State<OnlineGradingCard> createState() => _OnlineGradingCardState();
 }
@@ -399,6 +420,8 @@ class _OnlineGradingCardState extends State<OnlineGradingCard> {
   late Diagnosis _diagnosis = widget.diagnosis;
   bool _enabled = false;
   Timer? _ticker;
+  List<double>? _reported; // what the latest build shows
+  List<double>? _delivered; // what onResolved last received
 
   DateTime _now() => (widget.now ?? DateTime.now)();
 
@@ -472,6 +495,25 @@ class _OnlineGradingCardState extends State<OnlineGradingCard> {
       diagnosis: _diagnosis,
       now: _now(),
     );
+    _report(data);
     return OnlineGradingCardView(data: data, onRetry: _retry);
+  }
+
+  /// Tells the parent about the online result this build is showing, once per
+  /// change, and only after the frame so the parent may call setState.
+  void _report(OnlineCardData data) {
+    if (widget.onResolved == null) return;
+    final now = data is OnlineCardDone
+        ? [for (final name in onlineClassNames) data.probabilities[name] ?? 0.0]
+        : null;
+    if (listEquals(now, _reported)) return;
+    _reported = now;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // report the latest value, which may have moved on again in the meantime
+      if (listEquals(_reported, _delivered)) return;
+      _delivered = _reported;
+      widget.onResolved?.call(_reported);
+    });
   }
 }

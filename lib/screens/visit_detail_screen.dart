@@ -6,6 +6,8 @@ import '../db/database_helper.dart';
 import '../models/diagnosis.dart';
 import '../models/image_record.dart';
 import '../models/visit.dart';
+import '../services/online_grading_service.dart' show OnlineGradingStatusSource;
+import '../services/uncertainty_check.dart';
 import '../utils/date_format.dart';
 import '../widgets/online_grading_card.dart';
 
@@ -15,9 +17,13 @@ typedef _VisitData = ({List<ImageRecord> images, Diagnosis? diagnosis});
 /// diagnosis label, confidence, and model version — the detail behind the
 /// thumbnail shown in the Patient Profile's visit history list.
 class VisitDetailScreen extends StatefulWidget {
-  const VisitDetailScreen({super.key, required this.visit});
+  const VisitDetailScreen({super.key, required this.visit, this.onlineGradingSource});
 
   final Visit visit;
+
+  /// Where the online card gets its state from; null = the real service.
+  /// Exists so tests can drive the card.
+  final OnlineGradingStatusSource? onlineGradingSource;
 
   @override
   State<VisitDetailScreen> createState() => _VisitDetailScreenState();
@@ -26,6 +32,10 @@ class VisitDetailScreen extends StatefulWidget {
 class _VisitDetailScreenState extends State<VisitDetailScreen> {
   late Future<_VisitData> _dataFuture;
   bool _isDeleting = false;
+
+  /// The online result the card is currently showing (stored or live), or null.
+  /// Only used to decide whether to show the uncertainty banner.
+  List<double>? _onlineProbabilities;
 
   @override
   void initState() {
@@ -78,6 +88,11 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
     Navigator.of(context).pop('deleted');
   }
 
+  void _onOnlineResolved(List<double>? probabilities) {
+    if (!mounted) return;
+    setState(() => _onlineProbabilities = probabilities);
+  }
+
   @override
   Widget build(BuildContext context) {
     final visit = widget.visit;
@@ -114,6 +129,13 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
           final images = snapshot.data?.images ?? const <ImageRecord>[];
           final diagnosis = snapshot.data?.diagnosis;
           final isReferable = diagnosis?.prediction == 'Referable DR';
+          final uncertainty = diagnosis == null
+              ? null
+              : assessUncertainty(
+                  offlineLabel: diagnosis.prediction,
+                  offlineConfidence: diagnosis.confidence,
+                  onlineProbabilities: _onlineProbabilities,
+                );
 
           return ListView(
             padding: const EdgeInsets.all(16),
@@ -137,6 +159,13 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
                 ),
               ),
               const SizedBox(height: 16),
+              if (uncertainty != null && uncertainty.isUncertain) ...[
+                UncertaintyBanner(
+                  reasons: uncertainty.reasons,
+                  hasOnlineResult: _onlineProbabilities != null,
+                ),
+                const SizedBox(height: 12),
+              ],
               if (diagnosis != null)
                 Card(
                   child: Padding(
@@ -191,6 +220,8 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
                   imageId: images.first.id!,
                   imagePath: images.first.localFilePath,
                   diagnosis: diagnosis,
+                  service: widget.onlineGradingSource,
+                  onResolved: _onOnlineResolved,
                 ),
               ],
               if (images.isNotEmpty) ...[
@@ -224,6 +255,83 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// Amber warning shown above the offline result when the results may not be
+/// reliable. Wording is deliberately neutral: it is not a diagnosis.
+class UncertaintyBanner extends StatelessWidget {
+  const UncertaintyBanner({super.key, required this.reasons, this.hasOnlineResult = true});
+
+  final List<UncertaintyReason> reasons;
+
+  /// False when only the on-device result exists. Then the only possible reason
+  /// is a borderline on-device result, and the headline says exactly that.
+  final bool hasOnlineResult;
+
+  static const String headline =
+      'Uncertain result. The two models disagree or are not confident. '
+      'Do not rely on this result alone; consider referral for clinical review.';
+
+  static const String headlineOnDeviceOnly =
+      'Uncertain result. The on-device model is not confident. '
+      'Do not rely on this result alone; consider referral for clinical review.';
+
+  static String reasonText(UncertaintyReason reason) {
+    switch (reason) {
+      case UncertaintyReason.disagreement:
+        return 'The offline and online results disagree.';
+      case UncertaintyReason.onlineLowConfidence:
+        return 'The online result is not confident in any single grade.';
+      case UncertaintyReason.offlineBorderline:
+        return 'The offline result is close to the decision line.';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final background = dark ? const Color(0xFF4A3A00) : const Color(0xFFFFF1C2);
+    final foreground = dark ? const Color(0xFFFFE9A3) : const Color(0xFF5C4300);
+    final border = dark ? const Color(0xFFB38600) : const Color(0xFFE0A800);
+    // The on-device-only headline already is the reason, so no extra lines.
+    final onDeviceOnly = !hasOnlineResult &&
+        reasons.length == 1 &&
+        reasons.single == UncertaintyReason.offlineBorderline;
+
+    return Container(
+      key: const Key('uncertainty-banner'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.warning_amber_rounded, color: foreground),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  onDeviceOnly ? headlineOnDeviceOnly : headline,
+                  key: const Key('uncertainty-banner-text'),
+                  style: TextStyle(color: foreground, fontWeight: FontWeight.w600),
+                ),
+                if (!onDeviceOnly)
+                  for (final reason in reasons) ...[
+                    const SizedBox(height: 4),
+                    Text(reasonText(reason), style: TextStyle(color: foreground)),
+                  ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
