@@ -3,14 +3,21 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
-/// Interleaved 8-bit RGB pixels, row-major (like an OpenCV `uint8` HxWx3 array).
+/// Interleaved 8-bit pixels, row-major (like an OpenCV `uint8` HxWxC array).
+/// [channels] is 3 (R,G,B) or 4 (R,G,B,A - the alpha byte is ignored); the
+/// decoder's own buffer is used as it is, so a decoded photo is never copied.
 class RgbImage {
-  RgbImage(this.width, this.height, this.data)
-      : assert(data.length == width * height * 3, 'data must be width*height*3 bytes');
+  RgbImage(this.width, this.height, this.data, {this.channels = 3, this.exifOrientation = 1})
+      : assert(channels == 3 || channels == 4),
+        assert(data.length == width * height * channels, 'data must be width*height*channels bytes');
 
   final int width;
   final int height;
   final Uint8List data;
+  final int channels;
+
+  /// EXIF orientation (1 = upright) found in the file; the pixels are NOT rotated.
+  final int exifOrientation;
 }
 
 /// A crop rectangle in source pixels (x, y = top-left; width/height > 0).
@@ -78,11 +85,13 @@ class DrPreprocessor {
   static const int _claheTileGrid = 8;
 
   /// Whole pipeline, keeping every intermediate.
-  static PreprocessStages run(Uint8List fileBytes) {
-    final decoded = decode(fileBytes);
+  static PreprocessStages run(Uint8List fileBytes) => runDecoded(decode(fileBytes));
+
+  /// Same, starting from already decoded pixels.
+  static PreprocessStages runDecoded(RgbImage decoded) {
     final box = findCropBox(decoded);
     final cropped = crop(decoded, box);
-    final resized = resize(cropped);
+    final resized = applyOrientation(resize(cropped), decoded.exifOrientation);
     final enhanced = clahe(resized);
     return PreprocessStages(
       decoded: decoded,
@@ -98,76 +107,150 @@ class DrPreprocessor {
 
   /// Decodes a JPEG/PNG/... file into 8-bit RGB. Throws if it cannot be decoded.
   static RgbImage decode(Uint8List fileBytes) {
-    final decoded = img.decodeImage(fileBytes);
+    var decoded = img.decodeImage(fileBytes);
     if (decoded == null) {
       throw const FormatException('Could not decode image');
     }
-    // Apply the EXIF rotation (as OpenCV's imread does, and as the previous
-    // code did inside its resize step) before anything else looks at the pixels.
-    return _fromImage(img.bakeOrientation(decoded));
+    // The EXIF rotation (which OpenCV's imread applies) is NOT applied to the
+    // full-size pixels - that would need a second full-size copy. Rotating and
+    // flipping commute exactly with the crop box and with a bilinear resize to
+    // a square, so it is applied to the small 224x224 result instead.
+    final orientation = decoded.exif.imageIfd.hasOrientation ? (decoded.exif.imageIfd.orientation ?? 1) : 1;
+    // Normal case (JPEG, 8-bit PNG): use the decoder's buffer as it is.
+    // Anything unusual (palette, grayscale, 16-bit, ...) is converted once.
+    if (decoded.hasPalette ||
+        decoded.format != img.Format.uint8 ||
+        (decoded.numChannels != 3 && decoded.numChannels != 4)) {
+      decoded = decoded.convert(format: img.Format.uint8, numChannels: 3);
+    }
+    return RgbImage(
+      decoded.width,
+      decoded.height,
+      decoded.toUint8List(),
+      channels: decoded.numChannels,
+      exifOrientation: orientation,
+    );
+  }
+
+  /// Applies an EXIF orientation (1-8) to an image. Used on the small
+  /// 224x224 result only.
+  static RgbImage applyOrientation(RgbImage image, int orientation) {
+    if (orientation < 2 || orientation > 8) return image;
+    final small = _toImage(image);
+    small.exif.imageIfd.orientation = orientation;
+    return _fromImage(img.bakeOrientation(small));
   }
 
   // ---- crop --------------------------------------------------------------
 
-  /// Finds the box around the non-black part of the photo (the fundus disc),
-  /// ignoring the black border.
+  /// The box around the non-black part of the photo, exactly as OpenCV would
+  /// compute it:
   ///
-  /// Boundary detection runs on a small nearest-neighbour copy (long side 400)
-  /// for speed; a pixel counts as content if its mean of R,G,B is above 7. The
-  /// box is then scaled back up to full resolution.
-  static CropBox findCropBox(RgbImage image, {int tolerance = 7}) {
-    const workingMaxDim = 400;
-    final width = image.width;
-    final height = image.height;
-    final longSide = math.max(width, height);
-    final scale = longSide > workingMaxDim ? workingMaxDim / longSide : 1.0;
+  ///     gray = cv2.cvtColor(rgb, COLOR_RGB2GRAY)      // 8-bit, fixed point
+  ///     box  = cv2.boundingRect(gray > 10)
+  ///
+  /// Every pixel of the full-resolution image is considered (the box can be set
+  /// by a few isolated specks in the border), but no copy of the image or of the
+  /// mask is made, and most of the black border is never visited:
+  ///  * the first and last rows that contain a pixel above the threshold are
+  ///    found by scanning rows from the top and from the bottom;
+  ///  * for the rows in between, only the columns left of the current left edge
+  ///    and right of the current right edge are checked, since only a pixel
+  ///    outside the current box can enlarge it.
+  /// The result is identical to scanning every pixel.
+  ///
+  /// If no pixel is above the threshold (an all-black image) the whole image is
+  /// returned, so the app keeps working where OpenCV would produce an empty box.
+  static CropBox findCropBox(RgbImage image) {
+    const int threshold = 10;
+    final w = image.width;
+    final h = image.height;
+    final ch = image.channels;
+    final d = image.data;
 
-    final smallW = scale < 1.0 ? _roundHalfUp(width * scale) : width;
-    final smallH = scale < 1.0 ? _roundHalfUp(height * scale) : height;
+    // cv2's 8-bit RGB2GRAY: (R*9798 + G*19235 + B*3735 + 16384) >> 15
+    bool hit(int i) => ((d[i] * 9798 + d[i + 1] * 19235 + d[i + 2] * 3735 + 16384) >> 15) > threshold;
 
-    int minX = smallW, minY = smallH, maxX = 0, maxY = 0;
-    var found = false;
-    final data = image.data;
+    // First hit from the left / from the right in one row (or -1).
+    int firstFromLeft(int row, int stopBefore) {
+      for (var x = 0; x < stopBefore; x++) {
+        if (hit((row + x) * ch)) return x;
+      }
+      return -1;
+    }
 
-    for (var y = 0; y < smallH; y++) {
-      final srcY = scale < 1.0 ? (y * height) ~/ smallH : y;
-      final rowStart = srcY * width * 3;
-      for (var x = 0; x < smallW; x++) {
-        final srcX = scale < 1.0 ? (x * width) ~/ smallW : x;
-        final i = rowStart + srcX * 3;
-        final gray = (data[i] + data[i + 1] + data[i + 2]) / 3;
-        if (gray > tolerance) {
-          found = true;
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
+    int firstFromRight(int row, int stopAfter) {
+      for (var x = w - 1; x > stopAfter; x--) {
+        if (hit((row + x) * ch)) return x;
+      }
+      return -1;
+    }
+
+    // Top: first row with any hit.
+    var top = -1;
+    var minX = w;
+    var maxX = -1;
+    for (var y = 0; y < h; y++) {
+      final row = y * w;
+      final l = firstFromLeft(row, w);
+      if (l >= 0) {
+        top = y;
+        minX = l;
+        maxX = firstFromRight(row, l - 1); // >= l because pixel l is a hit
+        break;
+      }
+    }
+    if (top < 0) return CropBox(0, 0, w, h); // nothing above the threshold
+
+    // Bottom: last row with any hit (scan up from the bottom).
+    var bottom = top;
+    for (var y = h - 1; y > top; y--) {
+      final row = y * w;
+      final l = firstFromLeft(row, w);
+      if (l >= 0) {
+        bottom = y;
+        if (l < minX) minX = l;
+        final r = firstFromRight(row, l - 1);
+        if (r > maxX) maxX = r;
+        break;
       }
     }
 
-    if (!found || maxX <= minX || maxY <= minY) {
-      return CropBox(0, 0, width, height); // nothing detected - keep everything
+    // Rows in between can only widen the box sideways.
+    for (var y = top + 1; y < bottom; y++) {
+      final row = y * w;
+      final l = firstFromLeft(row, minX);
+      if (l >= 0) minX = l;
+      final r = firstFromRight(row, maxX);
+      if (r >= 0) maxX = r;
     }
 
-    final inverseScale = 1.0 / scale;
-    final x0 = (minX * inverseScale).floor().clamp(0, width - 1);
-    final y0 = (minY * inverseScale).floor().clamp(0, height - 1);
-    final x1 = (maxX * inverseScale).ceil().clamp(x0 + 1, width);
-    final y1 = (maxY * inverseScale).ceil().clamp(y0 + 1, height);
-    return CropBox(x0, y0, x1 - x0, y1 - y0);
+    return CropBox(minX, top, maxX - minX + 1, bottom - top + 1);
   }
 
-  /// Copies the [box] region (clamped to the image).
+  /// Copies the [box] region (clamped to the image) into a new RGB image.
   static RgbImage crop(RgbImage image, CropBox box) {
     final x = box.x.clamp(0, image.width - 1);
     final y = box.y.clamp(0, image.height - 1);
     final w = math.min(box.width, image.width - x);
     final h = math.min(box.height, image.height - y);
+    final ch = image.channels;
     final out = Uint8List(w * h * 3);
-    for (var row = 0; row < h; row++) {
-      final src = ((y + row) * image.width + x) * 3;
-      out.setRange(row * w * 3, (row + 1) * w * 3, image.data, src);
+    if (ch == 3) {
+      for (var row = 0; row < h; row++) {
+        final src = ((y + row) * image.width + x) * 3;
+        out.setRange(row * w * 3, (row + 1) * w * 3, image.data, src);
+      }
+    } else {
+      var o = 0;
+      for (var row = 0; row < h; row++) {
+        var s = ((y + row) * image.width + x) * ch;
+        for (var col = 0; col < w; col++, s += ch) {
+          out[o++] = image.data[s];
+          out[o++] = image.data[s + 1];
+          out[o++] = image.data[s + 2];
+        }
+      }
     }
     return RgbImage(w, h, out);
   }
@@ -355,9 +438,6 @@ class DrPreprocessor {
   }
 
   // ---- helpers -----------------------------------------------------------
-
-  /// Dart's `num.round()` (half away from zero) for non-negative values.
-  static int _roundHalfUp(double v) => v.round();
 
   static RgbImage _fromImage(img.Image image) {
     final w = image.width;

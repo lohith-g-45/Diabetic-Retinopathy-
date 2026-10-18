@@ -9,6 +9,12 @@
 // output, so a failure points at the stage that is responsible instead of at
 // the accumulated error of the whole chain.
 //
+// JPEG cases are tested three ways, so the port and the JPEG decoder are not
+// confused with each other:
+//   * "port alone"     - starting from the pixels libjpeg decoded (stored in the goldens);
+//   * "decoder floor"  - the same port run on the Dart decoder's pixels vs libjpeg's pixels;
+//   * "from the file"  - Dart decoder + port vs the golden (information, no pass/fail).
+//
 //   flutter test test/offline_preprocessing_golden_test.dart
 //   flutter test --exclude-tags golden        (skip them)
 @Tags(['golden'])
@@ -39,8 +45,8 @@ const String goldenRoot = r'D:\test_goldens';
 final Directory _root = Directory(goldenRoot);
 final String? _skipReason = _root.existsSync()
     ? null
-    : '$goldenRoot not found - generate the goldens with the Python script described in '
-        'docs/offline_preprocessing_notes.md (they are derived from dataset images and are not in the repo)';
+    : '$goldenRoot not found - generate the goldens with test/tools/make_preprocessing_goldens.py '
+        '(see docs/offline_preprocessing_notes.md; they are derived from dataset images and are not in the repo)';
 
 // ---------------------------------------------------------------------------
 
@@ -52,6 +58,8 @@ class Golden {
   String get name => meta['case'] as String;
   bool get isJpeg => meta['kind'] == 'jpg';
   String get sourcePath => meta['source'] as String;
+  int get originalW => (meta['original_wh'] as List)[0] as int;
+  int get originalH => (meta['original_wh'] as List)[1] as int;
 
   CropBox get box {
     final b = (meta['crop_box_xywh'] as List).cast<int>();
@@ -69,6 +77,9 @@ class Golden {
 
   RgbImage get resizedGolden => rgb('resize', 224, 224);
   RgbImage get claheGolden => rgb('clahe', 224, 224);
+
+  /// Full-size pixels exactly as libjpeg decoded them (JPEG cases only).
+  RgbImage get libjpegPixels => rgb('decoded', originalW, originalH);
 
   Float32List get tensorGolden {
     final b = bytes('tensor');
@@ -143,6 +154,13 @@ int boxSideDiff(CropBox a, CropBox b) {
 
 final List<String> _report = [];
 
+void row(Golden g, String label, String value) => _report.add('${g.name.padRight(24)} ${label.padRight(30)} $value');
+
+void expectTargets(Diff d) {
+  expect(d.mean, lessThanOrEqualTo(meanAbsDiffTarget), reason: 'mean: $d');
+  expect(d.p999, lessThanOrEqualTo(p999AbsDiffTarget), reason: 'p99.9: $d');
+}
+
 void main() {
   final goldens = loadGoldens();
 
@@ -165,72 +183,82 @@ void main() {
 
   for (final g in goldens) {
     group(g.name, () {
-      late RgbImage decoded;
+      // Pixels the port is judged on: PNG decodes exactly like OpenCV, so the file itself;
+      // for JPEG the pixels libjpeg produced (so a decoder difference is not blamed on the port).
+      late RgbImage portInput;
+      late RgbImage fileDecoded; // Dart decoder on the file (same as portInput for PNG)
 
       setUpAll(() {
-        decoded = DrPreprocessor.decode(g.sourceBytes);
+        fileDecoded = DrPreprocessor.decode(g.sourceBytes);
+        portInput = g.isJpeg ? g.libjpegPixels : fileDecoded;
       });
 
-      if (g.isJpeg) {
-        // Diagnostic only (not one of the targets): how far the Dart JPEG decoder is from libjpeg.
-        test('info: JPEG decoder difference (Dart image package vs libjpeg)', () {
-          final golden = g.rgb('decoded', (g.meta['original_wh'] as List)[0] as int, (g.meta['original_wh'] as List)[1] as int);
-          expect([decoded.width, decoded.height], [golden.width, golden.height]);
-          final d = Diff.u8(decoded.data, golden.data);
-          _report.add('${g.name.padRight(24)} decode(JPEG)      $d   [info]');
-        });
-      }
-
-      test('crop box is within $cropBoxTolerancePx px of Pipeline A on every side', () {
-        final box = DrPreprocessor.findCropBox(decoded);
+      test('crop box (port alone) is within $cropBoxTolerancePx px of Pipeline A on every side', () {
+        final box = DrPreprocessor.findCropBox(portInput);
         final side = boxSideDiff(box, g.box);
-        _report.add('${g.name.padRight(24)} crop box          ours=$box golden=${g.box} worst side off by $side px');
+        row(g, 'crop box (port alone)', 'ours=$box golden=${g.box} worst side off by $side px');
         expect(side, lessThanOrEqualTo(cropBoxTolerancePx), reason: 'ours=$box golden=${g.box}');
       });
 
-      test('crop stage: cutting the golden box out of the decoded image', () {
-        if (decoded.width * decoded.height * 3 != (g.meta['original_wh'] as List).cast<int>().reduce((a, b) => a * b) * 3) {
-          fail('decoded size differs from the golden original size');
-        }
-        final cropped = DrPreprocessor.crop(decoded, g.box);
+      test('crop stage: cutting the golden box out of the pixels', () {
+        expect([portInput.width, portInput.height], [g.originalW, g.originalH]);
+        final cropped = DrPreprocessor.crop(portInput, g.box);
         final golden = g.croppedGolden;
         expect([cropped.width, cropped.height], [golden.width, golden.height]);
         final d = Diff.u8(cropped.data, golden.data);
-        _report.add('${g.name.padRight(24)} crop array        $d');
-        // PNG is lossless: the cut-out must be identical. JPEG additionally carries the decoder difference.
-        expect(d.mean, lessThanOrEqualTo(g.isJpeg ? meanAbsDiffTarget : 0.0), reason: '$d');
+        row(g, 'crop array', '$d');
+        expect(d.max, 0.0, reason: 'the cut-out must be identical: $d');
       });
 
       test('resize stage (input = golden crop) meets the targets', () {
         final out = DrPreprocessor.resize(g.croppedGolden);
         final d = Diff.u8(out.data, g.resizedGolden.data);
-        _report.add('${g.name.padRight(24)} resize 224        $d');
-        expect(d.mean, lessThanOrEqualTo(meanAbsDiffTarget), reason: 'mean: $d');
-        expect(d.p999, lessThanOrEqualTo(p999AbsDiffTarget), reason: 'p99.9: $d');
+        row(g, 'resize 224', '$d');
+        expectTargets(d);
       });
 
-      test('contrast stage / CLAHE (input = golden resize) meets the targets', () {
+      test('contrast stage / CLAHE on LAB (input = golden resize) meets the targets', () {
         final out = DrPreprocessor.clahe(g.resizedGolden);
         final d = Diff.u8(out.data, g.claheGolden.data);
-        _report.add('${g.name.padRight(24)} CLAHE (LAB)       $d');
-        expect(d.mean, lessThanOrEqualTo(meanAbsDiffTarget), reason: 'mean: $d');
-        expect(d.p999, lessThanOrEqualTo(p999AbsDiffTarget), reason: 'p99.9: $d');
+        row(g, 'CLAHE (LAB)', '$d');
+        expectTargets(d);
       });
 
       test('scaling stage (input = golden CLAHE) matches the golden tensor', () {
         final t = DrPreprocessor.toTensor(g.claheGolden);
         final d = Diff.f32(t, g.tensorGolden);
-        _report.add('${g.name.padRight(24)} scaling /255      max=${d.max.toStringAsExponential(2)}');
+        row(g, 'scaling /255', 'max=${d.max.toStringAsExponential(2)}');
         expect(d.max, lessThanOrEqualTo(scalingTolerance), reason: '$d');
       });
 
-      test('END TO END: final tensor vs Pipeline A meets the targets', () {
-        final stages = DrPreprocessor.run(g.sourceBytes);
+      test('END TO END (port alone): final tensor vs Pipeline A meets the targets', () {
+        final stages = DrPreprocessor.runDecoded(portInput);
         final d = Diff.f32(stages.tensor, g.tensorGolden);
-        _report.add('${g.name.padRight(24)} END-TO-END tensor $d');
-        expect(d.mean, lessThanOrEqualTo(meanAbsDiffTarget), reason: 'mean: $d');
-        expect(d.p999, lessThanOrEqualTo(p999AbsDiffTarget), reason: 'p99.9: $d');
+        row(g, 'END-TO-END (port alone)', '$d');
+        expectTargets(d);
       });
+
+      if (g.isJpeg) {
+        // Information only (not targets): what the Dart JPEG decoder costs.
+        test('info: decoder difference on the pixels (Dart image package vs libjpeg)', () {
+          expect([fileDecoded.width, fileDecoded.height], [g.originalW, g.originalH]);
+          final d = Diff.u8(fileDecoded.data, g.libjpegPixels.data);
+          row(g, 'decoder: pixels', '$d');
+        });
+
+        test('info: decoder floor on the final tensor (our port, Dart pixels vs libjpeg pixels)', () {
+          final fromDart = DrPreprocessor.runDecoded(fileDecoded);
+          final fromLib = DrPreprocessor.runDecoded(portInput);
+          final d = Diff.f32(fromDart.tensor, fromLib.tensor);
+          row(g, 'decoder floor (tensor)', '$d   box ${fromDart.box} vs ${fromLib.box}');
+        });
+
+        test('info: END TO END from the JPEG file (Dart decoder + port) vs Pipeline A', () {
+          final stages = DrPreprocessor.run(g.sourceBytes);
+          final d = Diff.f32(stages.tensor, g.tensorGolden);
+          row(g, 'END-TO-END (from file)', '$d   box ${stages.box} golden ${g.box} side off ${boxSideDiff(stages.box, g.box)} px');
+        });
+      }
     });
   }
 }
