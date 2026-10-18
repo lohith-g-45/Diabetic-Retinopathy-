@@ -156,6 +156,35 @@ void main() {
     expect([bigCopy.width, bigCopy.height], [1536, 2048]);
   });
 
+  test('the upload copy carries no EXIF at all (camera details, timestamps, GPS)', () {
+    final image = img.Image(width: 600, height: 400);
+    for (var x = 0; x < 600; x++) {
+      for (var y = 0; y < 400; y++) {
+        image.setPixelRgb(x, y, x % 256, y % 256, 50);
+      }
+    }
+    image.exif.imageIfd['Make'] = 'SECRET-PHONE-MAKER';
+    image.exif.imageIfd['Model'] = 'SECRET-MODEL';
+    image.exif.imageIfd['DateTime'] = '2026:10:18 10:00:00';
+    image.exif.gpsIfd['GPSLatitudeRef'] = 'N';
+    image.exif.imageIfd.orientation = 6;
+
+    // the source really does carry the details (so this test cannot pass by accident)
+    final source = String.fromCharCodes(img.encodeJpg(image));
+    expect(source, contains('SECRET-PHONE-MAKER'));
+
+    final bytes = UploadCopyBuilder.encodeCopy(image);
+    final text = String.fromCharCodes(bytes);
+    expect(text, isNot(contains('SECRET')));
+    expect(text, isNot(contains('Exif')), reason: 'no EXIF segment in the copy at all');
+    final copy = img.decodeJpg(bytes)!;
+    expect(copy.exif.isEmpty, isTrue);
+    expect([copy.width, copy.height], [400, 600], reason: 'the rotation was still baked into the pixels');
+
+    // the caller's image is left as it was
+    expect(image.exif.imageIfd['Make']?.toString(), 'SECRET-PHONE-MAKER');
+  });
+
   test('over 25 MP is refused from the header alone (a decode would have failed instead)', () {
     final png = writeFile('huge.png', headerOnlyPng(6000, 5000)); // 30 MP
     final r = UploadCopyBuilder.buildSync(png);

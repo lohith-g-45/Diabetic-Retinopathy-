@@ -101,7 +101,7 @@ class UploadCopyBuilder {
     }
   }
 
-  /// Bake rotation, downscale to [longSide] (never upscale), encode JPEG.
+  /// Bake rotation, downscale to [longSide] (never upscale), encode JPEG without EXIF.
   static Uint8List encodeCopy(img.Image decoded) {
     var image = img.bakeOrientation(decoded);
     final w = image.width, h = image.height;
@@ -115,6 +115,15 @@ class UploadCopyBuilder {
         interpolation: img.Interpolation.average,
       );
     }
-    return Uint8List.fromList(img.encodeJpg(image, quality: jpegQuality));
+    // Privacy: the upload carries pixels only. The photo's EXIF block (camera make
+    // and model, timestamps, GPS position if the camera stored one) is NOT sent.
+    // Rotation was already baked in above, so dropping the orientation tag is safe.
+    final originalExif = image.exif;
+    image.exif = img.ExifData();
+    try {
+      return Uint8List.fromList(img.encodeJpg(image, quality: jpegQuality));
+    } finally {
+      image.exif = originalExif; // leave the caller's image as it was
+    }
   }
 }
