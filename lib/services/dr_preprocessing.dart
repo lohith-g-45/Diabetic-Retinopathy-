@@ -257,15 +257,83 @@ class DrPreprocessor {
 
   // ---- resize ------------------------------------------------------------
 
-  /// Resizes to 224x224 with the `image` package's bilinear ("linear").
-  static RgbImage resize(RgbImage image) {
-    final resized = img.copyResize(
-      _toImage(image),
-      width: inputSize,
-      height: inputSize,
-      interpolation: img.Interpolation.linear,
-    );
-    return _fromImage(resized);
+  /// `cv2.resize(image, (224, 224))` - INTER_LINEAR, 8-bit - of the whole image.
+  static RgbImage resize(RgbImage image) => resizeRegion(image, CropBox(0, 0, image.width, image.height));
+
+  /// The same resize applied to just the [box] region of [image], reading the
+  /// region in place (no cropped copy is made).
+  ///
+  /// This follows OpenCV's own 8-bit arithmetic, so the output matches it:
+  ///  * source position of output pixel d: `(d + 0.5) * scale - 0.5` (half-pixel
+  ///    centres, float32), no antialiasing - it just blends the 2 x 2 neighbours;
+  ///  * the two blend weights are `rint(w * 2048)` (11-bit fixed point);
+  ///  * rows are blended horizontally into integers first, then vertically with
+  ///    OpenCV's vectorised formula `((b0 * (h0 >> 4)) >> 16) + ((b1 * (h1 >> 4)) >> 16)`
+  ///    followed by `(t + 2) >> 2` (this is what x86 builds of OpenCV compute).
+  static RgbImage resizeRegion(RgbImage image, CropBox box) {
+    final sw = box.width;
+    final sh = box.height;
+    final ch = image.channels;
+    final src = image.data;
+    final stride = image.width * ch;
+
+    final xs = Int32List(inputSize), xs1 = Int32List(inputSize), xa0 = Int32List(inputSize), xa1 = Int32List(inputSize);
+    final ys = Int32List(inputSize), ys1 = Int32List(inputSize), ya0 = Int32List(inputSize), ya1 = Int32List(inputSize);
+    _resizeCoefficients(sw, xs, xs1, xa0, xa1);
+    _resizeCoefficients(sh, ys, ys1, ya0, ya1);
+
+    // Horizontal pass for one source row into [dst] (inputSize * 3 integers).
+    void horizontal(int sourceRow, Int32List dst) {
+      final rowStart = (box.y + sourceRow) * stride + box.x * ch;
+      var o = 0;
+      for (var x = 0; x < inputSize; x++) {
+        final p0 = rowStart + xs[x] * ch;
+        final p1 = rowStart + xs1[x] * ch;
+        final a0 = xa0[x], a1 = xa1[x];
+        dst[o++] = src[p0] * a0 + src[p1] * a1;
+        dst[o++] = src[p0 + 1] * a0 + src[p1 + 1] * a1;
+        dst[o++] = src[p0 + 2] * a0 + src[p1 + 2] * a1;
+      }
+    }
+
+    final out = Uint8List(inputSize * inputSize * 3);
+    final h0 = Int32List(inputSize * 3);
+    final h1 = Int32List(inputSize * 3);
+    var o = 0;
+    for (var y = 0; y < inputSize; y++) {
+      horizontal(ys[y], h0);
+      horizontal(ys1[y], h1);
+      final b0 = ya0[y], b1 = ya1[y];
+      for (var i = 0; i < inputSize * 3; i++) {
+        final t = ((b0 * (h0[i] >> 4)) >> 16) + ((b1 * (h1[i] >> 4)) >> 16);
+        final v = (t + 2) >> 2;
+        out[o++] = v < 0 ? 0 : (v > 255 ? 255 : v);
+      }
+    }
+    return RgbImage(inputSize, inputSize, out);
+  }
+
+  /// OpenCV's per-axis interpolation table for resizing [srcSize] samples to
+  /// [inputSize]: first source index, second source index, and the two weights.
+  static void _resizeCoefficients(int srcSize, Int32List s0, Int32List s1, Int32List w0, Int32List w1) {
+    final scale = srcSize / inputSize; // double, like OpenCV
+    for (var d = 0; d < inputSize; d++) {
+      var fx = _f32((d + 0.5) * scale - 0.5);
+      var si = fx.floor();
+      fx = _f32(fx - si);
+      if (si < 0) {
+        fx = 0;
+        si = 0;
+      }
+      if (si >= srcSize - 1) {
+        fx = 0;
+        si = srcSize - 1;
+      }
+      w0[d] = _rint(_f32(_f32(1.0 - fx) * 2048.0));
+      w1[d] = _rint(_f32(fx * 2048.0));
+      s0[d] = si;
+      s1[d] = math.min(si + 1, srcSize - 1);
+    }
   }
 
   // ---- contrast enhancement ---------------------------------------------
@@ -453,6 +521,26 @@ class DrPreprocessor {
       }
     }
     return RgbImage(w, h, out);
+  }
+
+  // One-element scratch buffer to round a double to float32, as OpenCV's float
+  // arithmetic does.
+  static final Float32List _f32Scratch = Float32List(1);
+
+  /// Rounds [v] to the nearest float32 (returned as a double).
+  static double _f32(double v) {
+    _f32Scratch[0] = v;
+    return _f32Scratch[0];
+  }
+
+  /// Round half to even, like OpenCV's cvRound / lrint.
+  static int _rint(double v) {
+    final f = v.floorToDouble();
+    final diff = v - f;
+    final i = f.toInt();
+    if (diff < 0.5) return i;
+    if (diff > 0.5) return i + 1;
+    return i.isEven ? i : i + 1;
   }
 
   static img.Image _toImage(RgbImage image) {
