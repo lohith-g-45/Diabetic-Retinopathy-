@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart';
@@ -39,12 +40,40 @@ class DatabaseHelper {
 
     return openDatabase(
       path,
-      version: 1,
+      version: schemaVersion,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
+  }
+
+  /// Schema history:
+  ///  1 - patients, visits, images, diagnoses (offline app)
+  ///  2 - diagnoses gain the nullable online-grading columns detailed_grade,
+  ///      class_probabilities (JSON text) and online_model_version; new
+  ///      app_settings key/value table (online grading switch)
+  static const int schemaVersion = 2;
+
+  /// Upgrades an existing database in place. Existing rows are kept: the new
+  /// diagnoses columns are nullable and start out NULL.
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute('ALTER TABLE diagnoses ADD COLUMN detailed_grade TEXT');
+      await db.execute('ALTER TABLE diagnoses ADD COLUMN class_probabilities TEXT');
+      await db.execute('ALTER TABLE diagnoses ADD COLUMN online_model_version TEXT');
+      await _createSettingsTable(db);
+    }
+  }
+
+  Future<void> _createSettingsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )
+    ''');
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -88,9 +117,14 @@ class DatabaseHelper {
         prediction TEXT NOT NULL,
         confidence REAL NOT NULL,
         model_version TEXT NOT NULL,
+        detailed_grade TEXT,
+        class_probabilities TEXT,
+        online_model_version TEXT,
         FOREIGN KEY (image_id) REFERENCES images (id)
       )
     ''');
+
+    await _createSettingsTable(db);
   }
 
   // ---- Patient ----
@@ -258,5 +292,46 @@ class DatabaseHelper {
     );
     if (maps.isEmpty) return null;
     return Diagnosis.fromMap(maps.first);
+  }
+
+  /// Saves the online (5-class) result onto the existing diagnosis row for
+  /// [imageId]. Returns the number of rows updated: 0 means the row is gone
+  /// (e.g. the visit was deleted while the upload was in flight) and nothing
+  /// was written.
+  Future<int> updateOnlineGrade(
+    int imageId, {
+    required String grade,
+    required Map<String, double> probabilities,
+    required String modelVersion,
+  }) async {
+    final db = await database;
+    return db.update(
+      'diagnoses',
+      {
+        'detailed_grade': grade,
+        'class_probabilities': jsonEncode(probabilities),
+        'online_model_version': modelVersion,
+      },
+      where: 'image_id = ?',
+      whereArgs: [imageId],
+    );
+  }
+
+  // ---- Settings ----
+
+  Future<String?> getSetting(String key) async {
+    final db = await database;
+    final rows = await db.query('app_settings', where: 'key = ?', whereArgs: [key]);
+    if (rows.isEmpty) return null;
+    return rows.first['value'] as String;
+  }
+
+  Future<void> setSetting(String key, String value) async {
+    final db = await database;
+    await db.insert(
+      'app_settings',
+      {'key': key, 'value': value},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 }
