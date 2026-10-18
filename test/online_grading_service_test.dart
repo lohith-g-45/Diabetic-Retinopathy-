@@ -104,6 +104,17 @@ void main() {
       expect(await makeService().isEnabled(), isFalse);
     });
 
+    test('the "photo is sent to a server" notice is remembered once acknowledged', () async {
+      final a = makeService();
+      expect(await a.isNoticeAcknowledged(), isFalse);
+      await a.acknowledgeNotice();
+      expect(await a.isNoticeAcknowledged(), isTrue);
+      expect(await makeService().isNoticeAcknowledged(), isTrue);
+      // turning the switch off does not forget it
+      await a.setEnabled(false);
+      expect(await makeService().isNoticeAcknowledged(), isTrue);
+    });
+
     test('willGrade needs both the switch and a configured key', () async {
       expect(await makeService().willGrade(), isFalse);
       final on = makeService();

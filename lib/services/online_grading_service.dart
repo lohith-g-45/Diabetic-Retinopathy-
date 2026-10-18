@@ -128,10 +128,38 @@ class ConnectivityHint {
   }
 }
 
+/// What the Settings screen needs. Implemented by [OnlineGradingService]; the
+/// interface lets the screen be tested without a database.
+abstract class OnlineGradingSettings {
+  /// True if the build has a server key.
+  bool get isConfigured;
+
+  Future<bool> isEnabled();
+  Future<void> setEnabled(bool enabled);
+
+  /// The first time the switch is turned on, the user must read a notice that
+  /// the photo is sent to a server. This remembers that they did.
+  Future<bool> isNoticeAcknowledged();
+  Future<void> acknowledgeNotice();
+}
+
+/// What the "Detailed grading (online)" card needs. Implemented by
+/// [OnlineGradingService]; the interface lets the card be tested with a
+/// controllable fake.
+abstract class OnlineGradingStatusSource {
+  bool get isConfigured;
+  Future<bool> isEnabled();
+  ValueListenable<OnlineGradingState> stateFor(int imageId);
+  OnlineGradingState currentState(int imageId);
+
+  /// One explicit grading attempt (the Retry / "Grade online" buttons).
+  Future<void> gradeNow(int imageId, String imagePath);
+}
+
 /// Runs online detailed grading for saved images and writes the result to the
 /// database, independent of any screen: a screen that started or watches an
 /// image can be closed and the result is still saved.
-class OnlineGradingService {
+class OnlineGradingService implements OnlineGradingSettings, OnlineGradingStatusSource {
   OnlineGradingService({
     OnlineGradingClient? client,
     Future<UploadCopyResult> Function(String imagePath)? copyBuilder,
@@ -149,6 +177,10 @@ class OnlineGradingService {
   /// Key in app_settings; '1' = on. Absent or anything else = off (the default).
   static const String enabledSettingKey = 'online_grading_enabled';
 
+  /// Key in app_settings; '1' = the user has seen the "photo is sent to a
+  /// server" notice.
+  static const String noticeSettingKey = 'online_grading_notice_ack';
+
   final OnlineGradingClient _client;
   final Future<UploadCopyResult> Function(String imagePath) _copyBuilder;
   final ConnectivityHint _hint;
@@ -162,11 +194,20 @@ class OnlineGradingService {
 
   // ---- settings ----
 
+  @override
   Future<bool> isEnabled() async => (await _db.getSetting(enabledSettingKey)) == '1';
 
+  @override
   Future<void> setEnabled(bool enabled) => _db.setSetting(enabledSettingKey, enabled ? '1' : '0');
 
+  @override
+  Future<bool> isNoticeAcknowledged() async => (await _db.getSetting(noticeSettingKey)) == '1';
+
+  @override
+  Future<void> acknowledgeNotice() => _db.setSetting(noticeSettingKey, '1');
+
   /// True if the build has a server key.
+  @override
   bool get isConfigured => _client.isConfigured;
 
   /// Whether a freshly saved image will be graded online right now.
@@ -176,8 +217,10 @@ class OnlineGradingService {
 
   /// Live state for an image (created on first use). Screens listen to this;
   /// the work does not depend on anyone listening.
+  @override
   ValueListenable<OnlineGradingState> stateFor(int imageId) => _notifier(imageId);
 
+  @override
   OnlineGradingState currentState(int imageId) => _states[imageId]?.value ?? const OnlineGradingState.idle();
 
   ValueNotifier<OnlineGradingState> _notifier(int imageId) =>
@@ -201,6 +244,7 @@ class OnlineGradingService {
 
   /// Grade now regardless of the switch (used by the Retry button). One
   /// attempt, no automatic retry. Never throws.
+  @override
   Future<void> gradeNow(int imageId, String imagePath) {
     final run = _tail.then((_) => _run(imageId, imagePath));
     _tail = run.catchError((Object _) {});
