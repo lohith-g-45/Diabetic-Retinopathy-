@@ -66,6 +66,26 @@ at q90 with no resize on an image that was not resized at all), part is
 inherent to downscaling before the server, whose own `cv2.resize` has no
 antialiasing and so samples different pixels from a pre-shrunk copy.
 
+## What the user sees
+
+* **Settings** (gear icon on the patient list): "Online detailed grading" switch,
+  default OFF, stored in the local database. The first time it is turned on a
+  notice says the photo is sent to a server and to use test images only until
+  consent is built; Cancel leaves the switch off. The notice is not repeated.
+* **After saving a visit** the on-device result dialog is unchanged; when online
+  grading is on and a key is present it adds "Detailed grading will appear in the
+  visit."
+* **Visit detail**: the on-device result stays first and unchanged. Below it, the
+  "Detailed grading (online)" card shows one of: off; not available in this build
+  (no key); not graded yet (button "Grade online"); waiting (after 10 s: "Waking up
+  the server, this can take about a minute"); done (all five probabilities as
+  bars, the top class, and a note that Severe and Proliferative are the least
+  reliable); failed (reason in plain words, plus Retry where retrying can help).
+* **Results differ**: if one of the two says "No DR" and the other says any grade,
+  both stay on screen with a short "results differ" note. No combined verdict is
+  invented.
+* A grade that is already stored stays visible if the switch is later turned off.
+
 ## Behaviour and known limits
 
 * Online grading is off unless the user turns it on (stored in the local
