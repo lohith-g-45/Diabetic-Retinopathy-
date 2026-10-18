@@ -283,3 +283,26 @@ Model run mean 160-220 ms, max 592 ms. Nothing above 5 s.
   the cause was not investigated (different CPU/XNNPACK float behaviour is a possibility, not shown).
 * One phone (Galaxy M14 5G), one debug build; release-mode speed and memory are not measured.
 * The synthetic large JPEGs are noisy discs, not retinal photographs.
+
+## Open items
+
+Not resolved by this work; recorded so they are not forgotten.
+
+1. **Image `a1b28bcbce00` (a true negative):** the phone's probability differs from Pipeline A's by
+   0.084 in the 40-image PNG run (and 0.111 in the JPEG run), against 0.025 predicted from the desktop
+   tensors run through the same model. It is also the worst gap in the earlier 40-image comparisons. The
+   cause was not investigated (a float difference between the phone's and the PC's model runtime is a
+   possibility, not a finding).
+2. **Peak memory while decoding on the phone was not captured.** Only steady-state `dumpsys meminfo`
+   snapshots were taken after each photo (TOTAL PSS about 330 MB); the large synthetic photos (up to
+   49.9 MP) did not crash, which is the only evidence about the peak.
+3. **The 100 fresh PNG images are used up as a test set.** They came from the validation split and have now
+   been used for an evaluation, so any further change to the preprocessing needs a new fresh set; results
+   on these 100 can no longer be treated as unseen.
+4. **Only one real camera JPEG was checked** (one Galaxy M14 photo, a keyboard, not an eye). Real clinical
+   camera or fundus-rig JPEGs have not been tested.
+5. **Rotated JPEGs make a full-size rotated copy inside the decoder** (the `image` package applies the EXIF
+   rotation while decoding), so the "no extra full-size copy" property holds only for upright images.
+6. **Release-mode speed and memory are unmeasured** (all phone runs were debug builds on one phone).
+7. The platform JPEG codec was measured only on desktop; it was not run on the phone because the pure-Dart
+   decoder met every target (decision rule above).
