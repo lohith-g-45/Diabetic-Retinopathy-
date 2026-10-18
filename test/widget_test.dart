@@ -1,30 +1,39 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:dr_screening_app/main.dart';
+import 'package:dr_screening_app/screens/settings_screen.dart';
+import 'package:dr_screening_app/services/online_grading_service.dart';
+import 'package:dr_screening_app/theme/app_theme.dart';
+
+/// Minimal in-memory settings, so the screen can be built without Firebase,
+/// a database or the network (the app's real start-up needs Firebase).
+class _MemorySettings implements OnlineGradingSettings {
+  bool _enabled = false;
+  bool _noticeSeen = false;
+
+  @override
+  bool get isConfigured => true;
+  @override
+  Future<bool> isEnabled() async => _enabled;
+  @override
+  Future<void> setEnabled(bool enabled) async => _enabled = enabled;
+  @override
+  Future<bool> isNoticeAcknowledged() async => _noticeSeen;
+  @override
+  Future<void> acknowledgeNotice() async => _noticeSeen = true;
+}
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
-
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+  testWidgets('Settings screen builds with the app theme and shows online grading switched off', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(theme: AppTheme.light, home: SettingsScreen(settings: _MemorySettings())),
+    );
+    await tester.pump(); // the stored setting loads
     await tester.pump();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Online detailed grading'), findsOneWidget);
+    final tile = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
+    expect(tile.value, isFalse, reason: 'online grading must be off by default');
   });
 }
