@@ -124,3 +124,23 @@ Reading it:
   decoder differs from libjpeg by mean 0.0015-0.0023, 99.9th percentile up to
   0.043, raw max up to 0.137 (0-1 scale) on the 5 JPEG cases. This sets a floor
   for JPEG inputs that a preprocessing port cannot remove.
+
+## Stage 2 results - the pure-Dart port (RGB2GRAY goldens, 15 cases + 40 images)
+
+Per-stage golden tests, each stage fed with the previous stage's golden output (0-1 scale):
+
+| Stage | Result vs Pipeline A |
+|---|---|
+| crop box | identical on 10/10 PNG and 5/5 JPEG (from libjpeg pixels); 40/40 identical on the 40 parity images. OpenCV-exact 8-bit gray (`(R*9798+G*19235+B*3735+16384)>>15`, verified on all 2^24 colours), full-resolution scan, no extra copy |
+| resize 224 | **exact** (mean 0, max 0) on all 15; OpenCV's 11-bit weights and its vectorised vertical formula |
+| RGB -> LAB | **exact on all 2^24 colours** (tables as OpenCV; one table entry, 324, needs -1 vs a correctly rounded float32 cube root) |
+| LAB -> RGB | float formula, not OpenCV's integer path: 1 grey level off on ~3% (random colours) to ~9% (real images) of samples, mean abs 0.0001-0.0004 |
+| CLAHE | exact algorithm; together with LAB: mean 0.0004, 99.9th pct 0.0039, raw max 0.0039, 0% of pixels > 0.05 (all from the inverse-LAB rounding) |
+| scaling /255 | exact |
+| **end to end, port alone** | mean 0.0004 (worst 0.0006), 99.9th pct 0.0039, raw max 0.0039 - targets met 15/15; on all 40 parity images: 40/40 meet, worst mean 0.00059 |
+
+Model level, same on-device `.tflite`, 40 parity images: **new port vs Pipeline A: 40/40 labels agree, mean |dP| on negatives 0.0046 (target <= 0.03), max |dP| 0.0248**. Old phone pipeline (measured on the phone): 38/40, 0.1323, max 0.655. Accuracy / sensitivity / specificity vs the true labels: Pipeline A and the new port both 97.5% / 100% / 95% (confusion [[19,1],[0,20]]); old phone pipeline 92.5% / 100% / 85% ([[17,3],[0,20]]).
+
+JPEG decoder (information): the pure-Dart JPEG decoder differs from libjpeg (mean 0.0015-0.0023, raw max up to 0.137), which makes 2 of the 5 JPEG cases miss the 99.9th-percentile target when run from the file (mean 0.0062, worst 99.9th pct 0.078). Flutter's platform codec (`dart:ui`, Skia/libjpeg-turbo) reproduced libjpeg's pixels **exactly** (0 differing samples) on all 5 JPEGs on desktop, and was faster; it needs the UI isolate and a 4-channel buffer. Not added; proposed as the fix if JPEG tensors must meet the targets. Not yet measured on the phone.
+
+Not yet done: the on-device run, the phone timing/memory for a 12 MP JPEG, the fresh-100 evaluation (Stage 3).
