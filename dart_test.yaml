@@ -2,3 +2,8 @@ tags:
   # Local-only experiments that need files outside the repo (e.g. D:\parity40).
   # Skip them in a normal run with:  flutter test --exclude-tags experiment
   experiment:
+
+  # Compares the offline preprocessing with reference output generated outside
+  # the repo (D:\test_goldens). They skip themselves when that folder is missing.
+  # Skip them explicitly with:  flutter test --exclude-tags golden
+  golden:
