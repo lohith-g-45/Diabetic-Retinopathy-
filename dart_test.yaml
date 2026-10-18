@@ -1,0 +1,4 @@
+tags:
+  # Local-only experiments that need files outside the repo (e.g. D:\parity40).
+  # Skip them in a normal run with:  flutter test --exclude-tags experiment
+  experiment:

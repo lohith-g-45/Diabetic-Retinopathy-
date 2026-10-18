@@ -3,7 +3,7 @@
 /// Nothing here is stored in the repo: the server key is supplied when the app
 /// is built or run, e.g.
 ///
-///   flutter run --dart-define=DR_API_KEY=<key> [--dart-define=DR_API_BASE=<url>]
+///   flutter run --dart-define=DR_API_KEY=`key` [--dart-define=DR_API_BASE=`url`]
 ///
 /// Without a key the app still works fully offline; online grading just
 /// reports "not configured".
