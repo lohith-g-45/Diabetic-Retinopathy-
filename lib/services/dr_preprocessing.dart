@@ -49,13 +49,18 @@ class CropBox {
 
 /// What the app needs from one preprocessing run.
 class PreprocessResult {
-  const PreprocessResult(this.tensor, this.box);
+  const PreprocessResult(this.tensor, this.box, {this.sourceWidth = 0, this.sourceHeight = 0, this.exifOrientation = 1});
 
   /// Model input: 224*224*3 float32, 0-1, row-major RGB.
   final Float32List tensor;
 
   /// The crop box that was used, in source pixels.
   final CropBox box;
+
+  /// Diagnostics: size of the decoded photo and its EXIF orientation (1 = upright).
+  final int sourceWidth;
+  final int sourceHeight;
+  final int exifOrientation;
 }
 /// Every intermediate result of one preprocessing run, so each stage can be
 /// checked on its own against reference output.
@@ -122,7 +127,13 @@ class DrPreprocessor {
   static PreprocessResult preprocessDecoded(RgbImage decoded) {
     final box = findCropBox(decoded);
     final resized = applyOrientation(resizeRegion(decoded, box), decoded.exifOrientation);
-    return PreprocessResult(toTensor(clahe(resized)), box);
+    return PreprocessResult(
+      toTensor(clahe(resized)),
+      box,
+      sourceWidth: decoded.width,
+      sourceHeight: decoded.height,
+      exifOrientation: decoded.exifOrientation,
+    );
   }
 
   static PreprocessResult preprocessBytes(Uint8List fileBytes) => preprocessDecoded(decode(fileBytes));
