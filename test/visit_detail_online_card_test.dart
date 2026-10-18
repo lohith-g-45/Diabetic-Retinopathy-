@@ -101,7 +101,8 @@ void main() {
     );
   });
 
-  testWidgets('a stored online grade is shown below the offline result, and a disagreement is flagged', (tester) async {
+  testWidgets('a stored online grade is shown below the offline result, and a disagreement is flagged by the banner',
+      (tester) async {
     final visit = await tester.runAsync(
       () => seedVisit(
         diagnosis: (id) => Diagnosis(
@@ -121,8 +122,13 @@ void main() {
     expect(find.text('Confidence: 88.0%'), findsOneWidget);
     expect(find.byKey(const Key('online-card-done')), findsOneWidget);
     expect(tester.widget<Text>(find.byKey(const Key('online-card-top-class'))).data, 'Moderate');
-    expect(find.byKey(const Key('online-card-differ')), findsOneWidget);
-    expect(find.textContaining('on-device says "No DR", online says "Moderate"'), findsOneWidget);
+    expect(find.byKey(const Key('uncertainty-banner')), findsOneWidget);
+    expect(find.text('The offline and online results disagree.'), findsOneWidget);
+    expect(find.textContaining('Results differ'), findsNothing, reason: 'the old box is gone');
+    expect(
+      tester.getTopLeft(find.byKey(const Key('uncertainty-banner'))).dy,
+      lessThan(tester.getTopLeft(find.text('Detailed grading (online)')).dy),
+    );
   });
 
   testWidgets('a visit with no diagnosis shows no online card', (tester) async {

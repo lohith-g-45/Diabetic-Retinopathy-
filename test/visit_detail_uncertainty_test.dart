@@ -267,8 +267,11 @@ void main() {
     expect(errors, isEmpty, reason: errors.map((e) => e.exceptionAsString()).join('\n'));
   });
 
-  group('banner next to the old "Results differ" box', () {
-    testWidgets('the existing example (offline No DR vs online Moderate 60%): both show, in agreement', (tester) async {
+  // The old "Results differ" box inside the online card was removed; the banner
+  // is the only disagreement notice. These tests replace the ones that asserted the box.
+  group('the banner is the only disagreement notice', () {
+    testWidgets('offline No DR 88% vs online Moderate 60%: banner on top, no "Results differ" box, order banner > offline > online',
+        (tester) async {
       final s = await tester.runAsync(
         () => seed((id) => Diagnosis(
               imageId: id,
@@ -284,29 +287,87 @@ void main() {
 
       expect(banner, findsOneWidget);
       expect(find.text('The offline and online results disagree.'), findsOneWidget);
-      expect(find.byKey(const Key('online-card-differ')), findsOneWidget);
+      expect(find.textContaining('Results differ'), findsNothing);
       expect(topClassText(tester), 'Moderate');
 
       final bannerY = tester.getTopLeft(banner).dy;
       final offlineY = tester.getTopLeft(find.text('No DR').first).dy;
       final onlineY = tester.getTopLeft(find.text('Detailed grading (online)')).dy;
-      final differY = tester.getTopLeft(find.byKey(const Key('online-card-differ'))).dy;
       expect(bannerY, lessThan(offlineY));
       expect(offlineY, lessThan(onlineY));
-      expect(onlineY, lessThan(differY));
     });
 
-    testWidgets('SCREENSHOT case: banner says "disagree" but the old box is absent (it compares top classes only)',
+    testWidgets('offline No DR vs online Mild: banner names the disagreement; both results stay on screen, no combined verdict',
         (tester) async {
+      final s = await tester.runAsync(
+        () => seed((id) => Diagnosis(
+              imageId: id,
+              prediction: 'No DR',
+              confidence: 0.9,
+              modelVersion: 'mobilenetv2-aptos-v1',
+              detailedGrade: 'Mild',
+              classProbabilities: const {'No DR': 0.1, 'Mild': 0.6, 'Moderate': 0.1, 'Severe': 0.1, 'Proliferative': 0.1},
+              onlineModelVersion: 'v1-qwk0.80',
+            )),
+      );
+      await open(tester, s!.visit);
+
+      expect(banner, findsOneWidget);
+      expect(find.text('The offline and online results disagree.'), findsOneWidget);
+      expect(find.text('No DR'), findsWidgets, reason: 'the offline result is still shown');
+      expect(find.text('Confidence: 90.0%'), findsOneWidget);
+      expect(topClassText(tester), 'Mild', reason: 'the online grade is still shown, unreplaced');
+      expect(find.textContaining('Results differ'), findsNothing);
+    });
+
+    testWidgets('offline Referable 90% vs online Moderate 60% (they agree): no banner', (tester) async {
+      final s = await tester.runAsync(
+        () => seed((id) => Diagnosis(
+              imageId: id,
+              prediction: 'Referable DR',
+              confidence: 0.9,
+              modelVersion: 'mobilenetv2-aptos-v1',
+              detailedGrade: 'Moderate',
+              classProbabilities: const {'No DR': 0.05, 'Mild': 0.1, 'Moderate': 0.6, 'Severe': 0.15, 'Proliferative': 0.1},
+              onlineModelVersion: 'v1-qwk0.80',
+            )),
+      );
+      await open(tester, s!.visit);
+
+      expect(find.byKey(const Key('online-card-done')), findsOneWidget);
+      expect(banner, findsNothing);
+      expect(find.textContaining('Results differ'), findsNothing);
+    });
+
+    testWidgets('a stored online result is shown, and the banner applies, even with the online switch off', (tester) async {
+      source.enabled = false;
+      final s = await tester.runAsync(
+        () => seed((id) => Diagnosis(
+              imageId: id,
+              prediction: 'No DR',
+              confidence: 0.9,
+              modelVersion: 'mobilenetv2-aptos-v1',
+              detailedGrade: 'Mild',
+              classProbabilities: const {'No DR': 0.1, 'Mild': 0.6, 'Moderate': 0.1, 'Severe': 0.1, 'Proliferative': 0.1},
+              onlineModelVersion: 'v1-qwk0.80',
+            )),
+      );
+      await open(tester, s!.visit);
+
+      expect(find.byKey(const Key('online-card-done')), findsOneWidget);
+      expect(banner, findsOneWidget);
+      expect(find.text('The offline and online results disagree.'), findsOneWidget);
+    });
+
+    testWidgets('SCREENSHOT case: banner says "disagree" (online P(any DR) = 60.6%), no old box', (tester) async {
       final s = await tester.runAsync(() => seed((id) => offlineNoDr(id, stored: _screenshotProbs, grade: 'No DR')));
       await open(tester, s!.visit);
 
       expect(find.text('The offline and online results disagree.'), findsOneWidget);
-      expect(find.byKey(const Key('online-card-differ')), findsNothing,
-          reason: 'top class No DR == offline No DR, so the old box does not fire');
+      expect(find.textContaining('Results differ'), findsNothing);
     });
 
-    testWidgets('REVERSE case: offline Referable 0.90 vs online top No DR 45%: old box says differ, banner does not say "disagree"',
+    testWidgets('offline Referable 90% vs online top No DR 45%: banner explains it as low online confidence, no old box',
         (tester) async {
       final s = await tester.runAsync(
         () => seed((id) => Diagnosis(
@@ -321,15 +382,16 @@ void main() {
       );
       await open(tester, s!.visit);
 
-      expect(find.byKey(const Key('online-card-differ')), findsOneWidget);
       expect(banner, findsOneWidget, reason: 'online top class is below 50%');
       expect(find.text('The offline and online results disagree.'), findsNothing);
       expect(find.text('The online result is not confident in any single grade.'), findsOneWidget);
+      expect(find.textContaining('Results differ'), findsNothing);
     });
   });
 }
 
 class _FakeSource implements OnlineGradingStatusSource {
+  bool enabled = true;
   final _notifiers = <int, ValueNotifier<OnlineGradingState>>{};
 
   ValueNotifier<OnlineGradingState> _n(int id) =>
@@ -341,7 +403,7 @@ class _FakeSource implements OnlineGradingStatusSource {
   bool get isConfigured => true;
 
   @override
-  Future<bool> isEnabled() async => true;
+  Future<bool> isEnabled() async => enabled;
 
   @override
   ValueListenable<OnlineGradingState> stateFor(int imageId) => _n(imageId);

@@ -81,9 +81,10 @@ antialiasing and so samples different pixels from a pre-shrunk copy.
   the server, this can take about a minute"); done (all five probabilities as
   bars, the top class, and a note that Severe and Proliferative are the least
   reliable); failed (reason in plain words, plus Retry where retrying can help).
-* **Results differ**: if one of the two says "No DR" and the other says any grade,
-  both stay on screen with a short "results differ" note. No combined verdict is
-  invented.
+* **Uncertain-result banner**: when the two results disagree or either is not
+  confident, an amber warning appears above the on-device result (see the next
+  section). Both results stay on screen and no combined verdict is invented.
+  (This replaced an earlier "Results differ" note inside the online card.)
 * A grade that is already stored stays visible if the switch is later turned off.
 
 ## Behaviour and known limits
@@ -101,3 +102,42 @@ antialiasing and so samples different pixels from a pre-shrunk copy.
 * Severe and Proliferative are the least reliable online classes.
 * The photo is sent to a third-party-hosted server. Use test images only until
   consent handling exists.
+
+## Uncertain-result banner
+
+Shown at the top of the results area of the visit screen (above the on-device
+card) when at least one of three reasons applies. It is computed when the screen
+is drawn from the stored on-device label and confidence plus the online
+probabilities (stored or just received); nothing about it is stored and no model
+output, database column or server behaviour changed. Code:
+`lib/services/uncertainty_check.dart` (pure Dart).
+
+| Reason | Applies when | Threshold |
+|---|---|---|
+| Disagreement | an online result exists and the on-device call (Referable / not) differs from the online call, where online says DR if P(any DR) = 1 - P(No DR) is at least 0.50 | 0.50 |
+| Online low confidence | an online result exists and its highest class probability is below 0.50 | 0.50 |
+| On-device borderline | the on-device confidence, max(p, 1 - p) of the raw sigmoid output, is below 0.70 | 0.70 |
+
+Exactly 0.50 (twice) and exactly 0.70 are **not** flagged. The raw on-device
+probability is recovered from what is stored: "Referable DR" -> p = confidence,
+otherwise p = 1 - confidence, consistent with `DrInferenceService.threshold`
+(raw > 0.5 means Referable).
+
+Wording is neutral, not a diagnosis: "Uncertain result. The two models disagree
+or are not confident. Do not rely on this result alone; consider referral for
+clinical review." plus one short line per reason. With no online result and
+only the borderline reason it reads "Uncertain result. The on-device model is not
+confident. ..." instead. When the online top class is below 50% the online card
+headline reads "Most likely: <grade>"; bars and percentages are unchanged.
+
+**These thresholds are unvalidated heuristics.** They were chosen by judgement
+after one real test where the on-device card said "No DR, 97.4%" while the
+online bars were No DR 39.4 / Mild 9.8 / Moderate 30.6 / Severe 12.4 /
+Proliferative 7.8. They are not clinically calibrated and have not been checked
+against clinician grades; they need to be checked, and probably re-tuned, on
+real rig photos before anyone relies on them.
+
+The earlier "Results differ" box in the online card was removed because the
+banner covers it. The two used different rules (top class vs "No DR / any DR"),
+so they could contradict each other (for example the 97.4% case above: no old
+box, but the banner says the results disagree).

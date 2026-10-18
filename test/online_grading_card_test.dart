@@ -131,25 +131,6 @@ void main() {
     });
   });
 
-  group('results differ', () {
-    bool differs(String offlineLabel, String grade) =>
-        (resolve(diagnosis: withOnline(offlineLabel, grade)) as OnlineCardDone).differsFromOffline;
-
-    test('one says no DR and the other says any grade -> differ', () {
-      for (final grade in ['Mild', 'Moderate', 'Severe', 'Proliferative']) {
-        expect(differs('No DR', grade), isTrue, reason: 'offline No DR vs $grade');
-      }
-      expect(differs('Referable DR', 'No DR'), isTrue);
-    });
-
-    test('both say no DR, or both say there is DR -> they do not differ', () {
-      expect(differs('No DR', 'No DR'), isFalse);
-      for (final grade in ['Mild', 'Moderate', 'Severe', 'Proliferative']) {
-        expect(differs('Referable DR', grade), isFalse, reason: 'offline Referable vs $grade');
-      }
-    });
-  });
-
   group('OnlineGradingCardView', () {
     Future<void> show(WidgetTester tester, OnlineCardData data, {VoidCallback? onRetry}) {
       return tester.pumpWidget(MaterialApp(
@@ -163,15 +144,13 @@ void main() {
       expect(find.byKey(const Key('online-card-off')), findsOneWidget);
     });
 
-    testWidgets('done: top class, all five bars, reliability note, no "differ" box when they agree', (tester) async {
+    testWidgets('done: top class, all five bars, reliability note, and no verdict text of its own', (tester) async {
       await show(
         tester,
         const OnlineCardDone(
           topClass: 'Moderate',
           probabilities: _probs,
           modelVersion: 'v1-qwk0.80',
-          offlineLabel: 'Referable DR',
-          differsFromOffline: false,
         ),
       );
       expect(find.byKey(const Key('online-card-top-class')), findsOneWidget);
@@ -183,26 +162,8 @@ void main() {
       expect(find.text('60.0%'), findsOneWidget);
       expect(find.text('Severe and Proliferative are the least reliable classes.'), findsOneWidget);
       expect(find.text('Online model: v1-qwk0.80'), findsOneWidget);
-      expect(find.byKey(const Key('online-card-differ')), findsNothing);
-    });
-
-    testWidgets('done and differing: both results are named, no combined verdict', (tester) async {
-      await show(
-        tester,
-        const OnlineCardDone(
-          topClass: 'Mild',
-          probabilities: _probs,
-          modelVersion: 'v1-qwk0.80',
-          offlineLabel: 'No DR',
-          differsFromOffline: true,
-        ),
-      );
-      expect(find.byKey(const Key('online-card-differ')), findsOneWidget);
-      expect(
-        find.textContaining('Results differ: on-device says "No DR", online says "Mild".'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('Both are shown'), findsOneWidget);
+      // the card only shows the online result; comparing it with the offline one is the banner's job
+      expect(find.textContaining('Results differ'), findsNothing);
     });
 
     testWidgets('waiting: spinner; wake-up note only after 10 s', (tester) async {
@@ -322,7 +283,7 @@ void main() {
       source.enabled = false;
       await pumpCard(tester, diagnosis: withOnline('No DR', 'Mild'));
       expect(find.byKey(const Key('online-card-done')), findsOneWidget);
-      expect(find.byKey(const Key('online-card-differ')), findsOneWidget);
+      expect(find.textContaining('Results differ'), findsNothing);
     });
 
     testWidgets('the card keeps working after the screen state changes while closed', (tester) async {

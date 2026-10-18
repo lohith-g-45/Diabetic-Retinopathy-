@@ -48,17 +48,11 @@ class OnlineCardDone extends OnlineCardData {
     required this.topClass,
     required this.probabilities,
     required this.modelVersion,
-    required this.offlineLabel,
-    required this.differsFromOffline,
   });
 
   final String topClass;
   final Map<String, double> probabilities;
   final String? modelVersion;
-  final String offlineLabel;
-
-  /// One of the two says "No DR" and the other says any grade.
-  final bool differsFromOffline;
 }
 
 class OnlineCardFailed extends OnlineCardData {
@@ -122,14 +116,10 @@ OnlineCardData resolveOnlineCard({
   if (fresh != null || diagnosis.hasOnlineGrade) {
     final grade = fresh?.topClass ?? diagnosis.detailedGrade!;
     final probabilities = fresh?.probabilities ?? diagnosis.classProbabilities!;
-    final offlineSaysNoDr = diagnosis.prediction == 'No DR';
-    final onlineSaysNoDr = grade == 'No DR';
     return OnlineCardDone(
       topClass: grade,
       probabilities: probabilities,
       modelVersion: fresh?.modelVersion ?? diagnosis.onlineModelVersion,
-      offlineLabel: diagnosis.prediction,
-      differsFromOffline: offlineSaysNoDr != onlineSaysNoDr,
     );
   }
 
@@ -293,31 +283,6 @@ class OnlineGradingCardView extends StatelessWidget {
         if (d.modelVersion != null) ...[
           const SizedBox(height: 4),
           Text('Online model: ${d.modelVersion}', style: muted),
-        ],
-        if (d.differsFromOffline) ...[
-          const SizedBox(height: 12),
-          Container(
-            key: const Key('online-card-differ'),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.secondaryContainer,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.info_outline, size: 20, color: theme.colorScheme.onSecondaryContainer),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Results differ: on-device says "${d.offlineLabel}", online says "${d.topClass}". '
-                    'Both are shown; neither replaces the other.',
-                    style: TextStyle(color: theme.colorScheme.onSecondaryContainer),
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
       ],
     );

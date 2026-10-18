@@ -98,6 +98,38 @@ void main() {
     });
   });
 
+  // Replaces the two tests of the removed "Results differ" rule that lived in
+  // online_grading_card_test.dart (group 'results differ'). The old rule compared
+  // the online TOP CLASS with the offline label; the banner uses P(any DR) >= 0.5.
+  // For every scenario those tests covered (a confidently peaked online result)
+  // the two rules give the same answer.
+  group('banner disagreement covers the removed "Results differ" scenarios', () {
+    // online results whose top class is the named grade, peaked at >= 60%
+    const peaked = <String, List<double>>{
+      'No DR': [0.70, 0.10, 0.10, 0.05, 0.05],
+      'Mild': [0.10, 0.60, 0.10, 0.10, 0.10],
+      'Moderate': [0.05, 0.10, 0.60, 0.15, 0.10],
+      'Severe': [0.05, 0.10, 0.10, 0.65, 0.10],
+      'Proliferative': [0.05, 0.10, 0.10, 0.10, 0.65],
+    };
+    bool disagrees(String offlineLabel, String grade) =>
+        _assess(offlineLabel, 0.9, peaked[grade]).has(UncertaintyReason.disagreement);
+
+    test('one says no DR and the other says any grade -> disagreement', () {
+      for (final grade in ['Mild', 'Moderate', 'Severe', 'Proliferative']) {
+        expect(disagrees(_no, grade), isTrue, reason: 'offline No DR vs $grade');
+      }
+      expect(disagrees(_ref, 'No DR'), isTrue);
+    });
+
+    test('both say no DR, or both say there is DR -> no disagreement', () {
+      expect(disagrees(_no, 'No DR'), isFalse);
+      for (final grade in ['Mild', 'Moderate', 'Severe', 'Proliferative']) {
+        expect(disagrees(_ref, grade), isFalse, reason: 'offline Referable vs $grade');
+      }
+    });
+  });
+
   group('robustness', () {
     test('a wrong-length or non-finite online list is treated as no online result', () {
       expect(_assess(_no, 0.97, [0.9, 0.1]).reasons, isEmpty);
