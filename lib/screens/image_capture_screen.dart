@@ -3,22 +3,31 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import '../db/database_helper.dart';
-import '../models/diagnosis.dart';
-import '../models/image_record.dart';
 import '../models/patient.dart';
-import '../models/visit.dart';
-import '../services/dr_inference_service.dart';
-import '../services/online_grading_service.dart';
+import '../services/visit_save_service.dart';
+import '../utils/app_log.dart';
 
 class ImageCaptureScreen extends StatefulWidget {
-  const ImageCaptureScreen({super.key, required this.patient});
+  const ImageCaptureScreen({
+    super.key,
+    required this.patient,
+    this.saveService,
+    this.pickImage,
+    this.requestPermission,
+  });
 
   final Patient patient;
+
+  /// Defaults to [VisitSaveService.instance]. Injectable for tests.
+  final VisitSaveService? saveService;
+
+  /// Defaults to the real camera / gallery picker. Injectable for tests.
+  final Future<XFile?> Function(ImageSource source)? pickImage;
+
+  /// Defaults to the real runtime permission request. Injectable for tests.
+  final Future<PermissionStatus> Function(Permission permission)? requestPermission;
 
   @override
   State<ImageCaptureScreen> createState() => _ImageCaptureScreenState();
@@ -39,66 +48,73 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
   bool _isSaving = false;
   String _savingLabel = 'Save';
 
+  /// True once the visit is stored; the picker's temporary copy was then already
+  /// removed by the save service.
+  bool _saved = false;
+
+  VisitSaveService get _service => widget.saveService ?? VisitSaveService.instance;
+
   @override
   void dispose() {
     _notesController.dispose();
+    // Leaving without saving: do not leave the picked photo in the cache.
+    final leftover = _pickedFile;
+    if (!_saved && leftover != null) unawaited(_service.discardPickedFile(leftover.path));
     super.dispose();
   }
+
+  Future<XFile?> _defaultPick(ImageSource source) => _picker.pickImage(source: source, imageQuality: 90);
 
   Future<void> _pickImage({
     required ImageSource source,
     required String sourceValue,
     required Permission permission,
   }) async {
-    final status = await permission.request();
-    if (!status.isGranted) {
+    try {
+      final status = await (widget.requestPermission ?? (Permission p) => p.request())(permission);
+      if (!status.isGranted) {
+        if (!mounted) return;
+        final label = permission == Permission.camera ? 'Camera' : 'Photos';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$label permission is required to add a photo.'),
+            action: status.isPermanentlyDenied
+                ? SnackBarAction(label: 'Settings', onPressed: openAppSettings)
+                : null,
+          ),
+        );
+        return;
+      }
+
+      final picked = await (widget.pickImage ?? _defaultPick)(source);
+      if (picked == null) return; // user cancelled, not an error
+
+      if (!mounted) {
+        unawaited(_service.discardPickedFile(picked.path));
+        return;
+      }
+      final previous = _pickedFile;
+      setState(() {
+        _pickedFile = picked;
+        _imageSourceValue = sourceValue;
+      });
+      // the replaced photo is never saved: drop its temporary copy
+      if (previous != null && previous.path != picked.path) {
+        unawaited(_service.discardPickedFile(previous.path));
+      }
+    } catch (e, st) {
+      // no camera, picker crashed, permission plugin failed, ...
+      AppLog.w('pick image', error: e, stack: st);
       if (!mounted) return;
-      final label = permission == Permission.camera ? 'Camera' : 'Photos';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('$label permission is required to add a photo.'),
-          action: status.isPermanentlyDenied
-              ? SnackBarAction(label: 'Settings', onPressed: openAppSettings)
-              : null,
+          content: Text(
+            source == ImageSource.camera
+                ? 'Could not open the camera. Please try again.'
+                : 'Could not open the photo picker. Please try again.',
+          ),
         ),
       );
-      return;
-    }
-
-    final picked = await _picker.pickImage(source: source, imageQuality: 90);
-    if (picked == null) return; // user cancelled, not an error
-
-    setState(() {
-      _pickedFile = picked;
-      _imageSourceValue = sourceValue;
-    });
-  }
-
-  Future<String> _copyImageToAppStorage(XFile file, int visitId) async {
-    final appDir = await getApplicationDocumentsDirectory();
-    final imagesDir = Directory(p.join(appDir.path, 'retina_images'));
-    if (!await imagesDir.exists()) {
-      await imagesDir.create(recursive: true);
-    }
-    final ext = p.extension(file.path);
-    final fileName = 'visit_${visitId}_${DateTime.now().millisecondsSinceEpoch}$ext';
-    final newPath = p.join(imagesDir.path, fileName);
-    await File(file.path).copy(newPath);
-    return newPath;
-  }
-
-  /// Starts the optional online detailed grading in the background, after the
-  /// offline result has been saved. Fire-and-forget: it never delays or changes
-  /// the offline flow, and any problem here is swallowed. Returns true if a
-  /// grading was started (so the dialog can mention it).
-  Future<bool> _startOnlineGrading(int imageId, String imagePath) async {
-    try {
-      final service = OnlineGradingService.instance;
-      if (!await service.willGrade()) return false;
-      unawaited(service.enqueue(imageId, imagePath));
-      return true;
-    } catch (_) {
-      return false;
     }
   }
 
@@ -115,57 +131,53 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
       _savingLabel = 'Saving...';
     });
 
-    final visit = Visit(
-      patientId: widget.patient.id!,
-      visitDate: DateTime.now().toIso8601String().split('T').first,
-      eyeSide: _eyeSide,
-      notes: _notesController.text.trim().isEmpty ? null : _notesController.text.trim(),
-    );
-    final visitId = await DatabaseHelper.instance.insertVisit(visit);
-
-    final savedPath = await _copyImageToAppStorage(_pickedFile!, visitId);
-
-    final image = ImageRecord(
-      visitId: visitId,
-      localFilePath: savedPath,
-      source: _imageSourceValue!,
-      timestamp: DateTime.now().toIso8601String(),
-    );
-    final imageId = await DatabaseHelper.instance.insertImage(image);
-
-    setState(() => _savingLabel = 'Analyzing...');
-
-    DrPrediction? prediction;
-    var onlineGradingStarted = false;
+    VisitSaveResult result;
     try {
-      prediction = await DrInferenceService.instance.predict(savedPath);
-      final diagnosis = Diagnosis(
-        imageId: imageId,
-        prediction: prediction.label,
-        confidence: prediction.confidence,
-        modelVersion: DrInferenceService.modelVersion,
+      final notes = _notesController.text.trim();
+      result = await _service.save(
+        patientId: widget.patient.id!,
+        eyeSide: _eyeSide,
+        notes: notes.isEmpty ? null : notes,
+        pickedPath: _pickedFile!.path,
+        source: _imageSourceValue!,
+        onAnalysisStarted: () {
+          if (mounted) setState(() => _savingLabel = 'Analyzing...');
+        },
       );
-      await DatabaseHelper.instance.insertDiagnosis(diagnosis);
-      // The offline result is saved; only now may online grading start.
-      onlineGradingStarted = await _startOnlineGrading(imageId, savedPath);
-    } catch (e) {
-      // Visit and image are already saved regardless — analysis failing
-      // shouldn't lose the doctor's capture. Surface it and move on.
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Saved, but analysis failed: $e')),
-        );
-      }
+    } catch (e, st) {
+      // the service does not throw; this is only a last line of defence
+      AppLog.w('save visit (unexpected)', error: e, stack: st);
+      result = const VisitSaveResult.failed();
     }
 
     if (!mounted) return;
 
-    if (prediction != null) {
+    if (!result.saved) {
+      // Nothing was stored. The picked photo is kept so Save can be tried again.
+      setState(() {
+        _isSaving = false;
+        _savingLabel = 'Save';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(kSaveFailedMessage)),
+      );
+      return;
+    }
+
+    _saved = true;
+    final prediction = result.prediction;
+    if (prediction == null) {
+      // Visit and image are saved; only the analysis failed (it can be re-run
+      // from the visit screen).
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(kAnalysisFailedMessage)),
+      );
+    } else {
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           icon: Icon(
-            prediction!.label == 'Referable DR' ? Icons.warning_amber_rounded : Icons.check_circle_outline,
+            prediction.label == 'Referable DR' ? Icons.warning_amber_rounded : Icons.check_circle_outline,
             color: prediction.label == 'Referable DR'
                 ? Theme.of(dialogContext).colorScheme.error
                 : Theme.of(dialogContext).colorScheme.primary,
@@ -175,7 +187,7 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
           content: Text(
             'Confidence: ${(prediction.confidence * 100).toStringAsFixed(1)}%\n\n'
             'This is an on-device screening estimate, not a clinical diagnosis.'
-            '${onlineGradingStarted ? '\n\nDetailed grading will appear in the visit.' : ''}',
+            '${result.onlineGradingStarted ? '\n\nDetailed grading will appear in the visit.' : ''}',
           ),
           actions: [
             FilledButton(
@@ -238,7 +250,12 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
                 clipBehavior: Clip.antiAlias,
                 child: _pickedFile == null
                     ? const Center(child: Text('No image selected yet'))
-                    : Image.file(File(_pickedFile!.path), fit: BoxFit.cover),
+                    : Image.file(
+                        File(_pickedFile!.path),
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) =>
+                            const Center(child: Icon(Icons.broken_image, size: 48)),
+                      ),
               ),
             ),
             const SizedBox(height: 24),

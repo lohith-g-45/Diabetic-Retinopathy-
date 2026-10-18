@@ -265,6 +265,29 @@ class DatabaseHelper {
     return db.insert('images', image.toMap()..remove('id'));
   }
 
+  /// Inserts a visit and its image row in ONE transaction: either both exist
+  /// afterwards or neither does. The save flow uses this so that a failure can
+  /// never leave a visit without an image row.
+  Future<({int visitId, int imageId})> insertVisitWithImage(
+    Visit visit, {
+    required String localFilePath,
+    required String source,
+    required String timestamp,
+  }) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final visitId = await txn.insert('visits', visit.toMap()..remove('id'));
+      final image = ImageRecord(
+        visitId: visitId,
+        localFilePath: localFilePath,
+        source: source,
+        timestamp: timestamp,
+      );
+      final imageId = await txn.insert('images', image.toMap()..remove('id'));
+      return (visitId: visitId, imageId: imageId);
+    });
+  }
+
   Future<List<ImageRecord>> getImagesForVisit(int visitId) async {
     final db = await database;
     final maps = await db.query(
