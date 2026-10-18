@@ -70,8 +70,9 @@ antialiasing and so samples different pixels from a pre-shrunk copy.
 
 * **Settings** (gear icon on the patient list): "Online detailed grading" switch,
   default OFF, stored in the local database. The first time it is turned on a
-  notice says the photo is sent to a server and to use test images only until
-  consent is built; Cancel leaves the switch off. The notice is not repeated.
+  notice says the photo is sent to a server, only for patients whose consent has
+  been recorded, and to use test images only until the ethics committee has approved
+  the consent wording; Cancel leaves the switch off. The notice is not repeated.
 * **After saving a visit** the on-device result dialog is unchanged; when online
   grading is on and a key is present it adds "Detailed grading will appear in the
   visit."
@@ -100,8 +101,12 @@ antialiasing and so samples different pixels from a pre-shrunk copy.
 * In-flight work and failure states are **not** persisted: if the app is killed
   during an upload, that grading is lost and can be retried from the visit.
 * Severe and Proliferative are the least reliable online classes.
-* The photo is sent to a third-party-hosted server. Use test images only until
-  consent handling exists.
+* The photo is sent to a third-party-hosted server. **Online grading needs the
+  patient's consent** (see `consent_notes.md`): without it nothing is uploaded and the
+  online card says so. The consent wording is a draft that the institution's ethics
+  committee must still review; until then use test images only.
+* The upload copy contains pixels only: the original photo's EXIF block (camera make and
+  model, date and time, GPS position if present) is removed before sending.
 
 ## Uncertain-result banner
 
