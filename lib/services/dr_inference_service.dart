@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:tflite_flutter/tflite_flutter.dart';
 
 import 'dr_preprocessing.dart';
@@ -35,15 +33,15 @@ class DrInferenceService {
   }
 
   Future<DrPrediction> predict(String imagePath) async {
-    final bytes = await File(imagePath).readAsBytes();
-    final PreprocessStages stages;
+    final PreprocessResult preprocessed;
     try {
-      stages = DrPreprocessor.run(bytes);
+      // Decode + crop + resize + contrast run on a background isolate.
+      preprocessed = await DrPreprocessor.preprocessFile(imagePath);
     } on FormatException {
       throw Exception('Could not decode image at $imagePath');
     }
 
-    final input = _toInputTensor(stages.tensor);
+    final input = _toInputTensor(preprocessed.tensor);
     final output = [List.filled(1, 0.0)];
 
     final interpreter = await _getInterpreter();

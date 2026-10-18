@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -45,6 +47,16 @@ class CropBox {
   String toString() => 'CropBox(x=$x, y=$y, w=$width, h=$height)';
 }
 
+/// What the app needs from one preprocessing run.
+class PreprocessResult {
+  const PreprocessResult(this.tensor, this.box);
+
+  /// Model input: 224*224*3 float32, 0-1, row-major RGB.
+  final Float32List tensor;
+
+  /// The crop box that was used, in source pixels.
+  final CropBox box;
+}
 /// Every intermediate result of one preprocessing run, so each stage can be
 /// checked on its own against reference output.
 class PreprocessStages {
@@ -74,10 +86,13 @@ class PreprocessStages {
 ///   (CLAHE) -> scale to 0-1.
 ///
 /// The stages are separate functions so that each one can be tested against
-/// reference output (the trainer's pipeline) in isolation.
+/// reference output (the trainer's pipeline, run with OpenCV) in isolation.
+/// Every stage reproduces OpenCV's own 8-bit arithmetic - see
+/// docs/offline_preprocessing_notes.md for what matches exactly and what does not.
 ///
-/// Current implementation of every stage: the original app code, unchanged in
-/// behaviour (moved here from DrInferenceService so it can be tested).
+/// The app uses [preprocessFile] (runs on a background isolate, makes no
+/// full-size copy of the photo). [run] / [runDecoded] keep every intermediate
+/// for tests and are not used by the app.
 class DrPreprocessor {
   const DrPreprocessor._();
 
@@ -102,6 +117,23 @@ class DrPreprocessor {
     );
   }
 
+  /// The app's path: no intermediate full-size copies (the crop is read in place
+  /// by the resize), and the box is returned for diagnostics.
+  static PreprocessResult preprocessDecoded(RgbImage decoded) {
+    final box = findCropBox(decoded);
+    final resized = applyOrientation(resizeRegion(decoded, box), decoded.exifOrientation);
+    return PreprocessResult(toTensor(clahe(resized)), box);
+  }
+
+  static PreprocessResult preprocessBytes(Uint8List fileBytes) => preprocessDecoded(decode(fileBytes));
+
+  /// Reads [path] and runs the whole pipeline on a background isolate, so the
+  /// decode and the pixel loops never block the UI thread. The file is read
+  /// inside the isolate (no copy of the file bytes is sent across). Throws a
+  /// [FormatException] if the file is not a decodable image.
+  static Future<PreprocessResult> preprocessFile(String path) {
+    return Isolate.run(() => preprocessBytes(File(path).readAsBytesSync()));
+  }
   // ---- decode ------------------------------------------------------------
 
   /// Decodes a JPEG/PNG/... file into 8-bit RGB. Throws if it cannot be decoded.
