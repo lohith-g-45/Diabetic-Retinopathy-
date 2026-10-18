@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+import 'opencv_compat.dart';
+
 /// Interleaved 8-bit pixels, row-major (like an OpenCV `uint8` HxWxC array).
 /// [channels] is 3 (R,G,B) or 4 (R,G,B,A - the alpha byte is ignored); the
 /// decoder's own buffer is used as it is, so a decoded photo is never copied.
@@ -318,9 +320,9 @@ class DrPreprocessor {
   static void _resizeCoefficients(int srcSize, Int32List s0, Int32List s1, Int32List w0, Int32List w1) {
     final scale = srcSize / inputSize; // double, like OpenCV
     for (var d = 0; d < inputSize; d++) {
-      var fx = _f32((d + 0.5) * scale - 0.5);
+      var fx = f32((d + 0.5) * scale - 0.5);
       var si = fx.floor();
-      fx = _f32(fx - si);
+      fx = f32(fx - si);
       if (si < 0) {
         fx = 0;
         si = 0;
@@ -329,8 +331,8 @@ class DrPreprocessor {
         fx = 0;
         si = srcSize - 1;
       }
-      w0[d] = _rint(_f32(_f32(1.0 - fx) * 2048.0));
-      w1[d] = _rint(_f32(fx * 2048.0));
+      w0[d] = rint(f32(f32(1.0 - fx) * 2048.0));
+      w1[d] = rint(f32(fx * 2048.0));
       s0[d] = si;
       s1[d] = math.min(si + 1, srcSize - 1);
     }
@@ -521,26 +523,6 @@ class DrPreprocessor {
       }
     }
     return RgbImage(w, h, out);
-  }
-
-  // One-element scratch buffer to round a double to float32, as OpenCV's float
-  // arithmetic does.
-  static final Float32List _f32Scratch = Float32List(1);
-
-  /// Rounds [v] to the nearest float32 (returned as a double).
-  static double _f32(double v) {
-    _f32Scratch[0] = v;
-    return _f32Scratch[0];
-  }
-
-  /// Round half to even, like OpenCV's cvRound / lrint.
-  static int _rint(double v) {
-    final f = v.floorToDouble();
-    final diff = v - f;
-    final i = f.toInt();
-    if (diff < 0.5) return i;
-    if (diff > 0.5) return i + 1;
-    return i.isEven ? i : i + 1;
   }
 
   static img.Image _toImage(RgbImage image) {
