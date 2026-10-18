@@ -8,6 +8,8 @@ import '../models/image_record.dart';
 import '../models/visit.dart';
 import '../services/online_grading_service.dart' show OnlineGradingStatusSource;
 import '../services/uncertainty_check.dart';
+import '../services/visit_save_service.dart';
+import '../utils/app_log.dart';
 import '../utils/date_format.dart';
 import '../widgets/online_grading_card.dart';
 
@@ -17,13 +19,16 @@ typedef _VisitData = ({List<ImageRecord> images, Diagnosis? diagnosis});
 /// diagnosis label, confidence, and model version — the detail behind the
 /// thumbnail shown in the Patient Profile's visit history list.
 class VisitDetailScreen extends StatefulWidget {
-  const VisitDetailScreen({super.key, required this.visit, this.onlineGradingSource});
+  const VisitDetailScreen({super.key, required this.visit, this.onlineGradingSource, this.saveService});
 
   final Visit visit;
 
   /// Where the online card gets its state from; null = the real service.
   /// Exists so tests can drive the card.
   final OnlineGradingStatusSource? onlineGradingSource;
+
+  /// Used by "Analyse again". Defaults to [VisitSaveService.instance]; injectable for tests.
+  final VisitSaveService? saveService;
 
   @override
   State<VisitDetailScreen> createState() => _VisitDetailScreenState();
@@ -32,6 +37,7 @@ class VisitDetailScreen extends StatefulWidget {
 class _VisitDetailScreenState extends State<VisitDetailScreen> {
   late Future<_VisitData> _dataFuture;
   bool _isDeleting = false;
+  bool _isAnalysing = false;
 
   /// The online result the card is currently showing (stored or live), or null.
   /// Only used to decide whether to show the uncertainty banner.
@@ -50,6 +56,31 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
       diagnosis = await DatabaseHelper.instance.getDiagnosisForImage(images.first.id!);
     }
     return (images: images, diagnosis: diagnosis);
+  }
+
+  /// Re-runs the on-device analysis for a visit whose first analysis failed.
+  Future<void> _analyseAgain(ImageRecord image) async {
+    if (image.id == null) return;
+    setState(() => _isAnalysing = true);
+    AnalysisOutcome outcome;
+    try {
+      outcome = await (widget.saveService ?? VisitSaveService.instance).analyseExisting(image.id!, image.localFilePath);
+    } catch (e, st) {
+      AppLog.w('analyse again (unexpected)', error: e, stack: st);
+      outcome = const AnalysisOutcome(failed: true, onlineGradingStarted: false);
+    }
+    if (!mounted) return;
+    if (outcome.failed) {
+      setState(() => _isAnalysing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('The photo could not be analysed. Please try again.')),
+      );
+      return;
+    }
+    setState(() {
+      _isAnalysing = false;
+      _dataFuture = _load();
+    });
   }
 
   Future<void> _confirmDeleteVisit() async {
@@ -207,10 +238,29 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
                   ),
                 )
               else
-                const Card(
+                Card(
                   child: Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text('No diagnosis recorded for this visit.'),
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('No diagnosis recorded for this visit.'),
+                        if (images.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          FilledButton.tonal(
+                            key: const Key('analyse-again'),
+                            onPressed: _isAnalysing ? null : () => _analyseAgain(images.first),
+                            child: _isAnalysing
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Text('Analyse again'),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               // Online detailed grading sits BELOW the unchanged offline result.
