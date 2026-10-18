@@ -7,17 +7,24 @@ import '../models/diagnosis.dart';
 import '../models/image_record.dart';
 import '../models/patient.dart';
 import '../models/visit.dart';
+import '../services/consent_gate.dart';
+import '../services/consent_service.dart';
+import '../utils/app_log.dart';
 import '../utils/date_format.dart';
 import 'add_patient_screen.dart';
+import 'consent_screen.dart';
 import 'image_capture_screen.dart';
 import 'visit_detail_screen.dart';
 
 typedef _VisitExtras = ({List<ImageRecord> images, Diagnosis? diagnosis});
 
 class PatientDetailScreen extends StatefulWidget {
-  const PatientDetailScreen({super.key, required this.patient});
+  const PatientDetailScreen({super.key, required this.patient, this.consentService});
 
   final Patient patient;
+
+  /// Defaults to [ConsentService.instance]. Injectable for tests.
+  final ConsentService? consentService;
 
   @override
   State<PatientDetailScreen> createState() => _PatientDetailScreenState();
@@ -27,6 +34,8 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
   late Patient _patient = widget.patient;
   late Future<List<Visit>> _visitsFuture;
   bool _isDeleting = false;
+
+  ConsentService get _consentService => widget.consentService ?? ConsentService.instance;
 
   @override
   void initState() {
@@ -45,8 +54,122 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
     if (updated == null) return;
     if (!mounted) return;
     setState(() => _patient = updated);
+    await _reloadPatient(); // consent is never edited here: show what the database holds
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Patient updated')),
+    );
+  }
+
+  Future<void> _reloadPatient() async {
+    try {
+      final fresh = await DatabaseHelper.instance.getPatient(_patient.id!);
+      if (fresh != null && mounted) setState(() => _patient = fresh);
+    } catch (e, st) {
+      AppLog.w('reload patient', error: e, stack: st);
+    }
+  }
+
+  Future<void> _recordConsent() async {
+    final recorded = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => ConsentScreen(patient: _patient, consentService: widget.consentService)),
+    );
+    if (recorded != true || !mounted) return;
+    await _reloadPatient();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Consent recorded')));
+  }
+
+  Future<void> _confirmWithdrawConsent() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Withdraw consent?'),
+        content: Text(
+          'Online detailed grading will stop for ${_patient.name}. Their existing records '
+          'stay on this phone; use "Delete Patient" to remove them.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('withdraw-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('withdraw-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Withdraw'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await _consentService.withdraw(_patient.id!);
+    } catch (e, st) {
+      AppLog.w('withdraw consent', error: e, stack: st);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text(kConsentSaveFailedMessage)));
+      return;
+    }
+    await _reloadPatient();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Consent withdrawn')));
+  }
+
+  /// Consent status line plus the matching action.
+  Widget _consentCard(BuildContext context) {
+    final p = _patient;
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final String status;
+    switch (p.consentStatus) {
+      case ConsentStatus.given:
+        final when = p.consentAt == null ? '' : ' on ${formatDisplayDate(p.consentAt!)}';
+        final version = p.consentVersion == null ? '' : ' (consent text ${p.consentVersion})';
+        status = 'Given$when$version';
+      case ConsentStatus.withdrawn:
+        final when = p.consentWithdrawnAt == null ? '' : ' on ${formatDisplayDate(p.consentWithdrawnAt!)}';
+        status = 'Withdrawn$when. Online grading is off for this patient.';
+      case ConsentStatus.notRecorded:
+        status = 'Not recorded. Online grading is off for this patient.';
+    }
+    final given = p.consentStatus == ConsentStatus.given;
+    return Card(
+      key: const Key('consent-status-card'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(given ? Icons.verified_user_outlined : Icons.lock_outline, size: 20, color: theme.colorScheme.primary),
+                const SizedBox(width: 8),
+                Text('Consent', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(status, key: const Key('consent-status')),
+            const SizedBox(height: 4),
+            Text('On-device screening does not need consent.', style: muted),
+            const SizedBox(height: 8),
+            if (given)
+              OutlinedButton(
+                key: const Key('consent-withdraw-button'),
+                onPressed: _confirmWithdrawConsent,
+                child: const Text('Withdraw consent'),
+              )
+            else
+              FilledButton.tonal(
+                key: const Key('consent-record-button'),
+                onPressed: _recordConsent,
+                child: const Text('Record consent'),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -145,6 +268,10 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
                 ),
               ),
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: _consentCard(context),
           ),
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),

@@ -5,21 +5,31 @@ import 'package:flutter/material.dart';
 import '../db/database_helper.dart';
 import '../models/diagnosis.dart';
 import '../models/image_record.dart';
+import '../models/patient.dart';
 import '../models/visit.dart';
+import '../services/consent_gate.dart';
+import '../services/consent_service.dart';
 import '../services/online_grading_service.dart' show OnlineGradingStatusSource;
 import '../services/uncertainty_check.dart';
 import '../services/visit_save_service.dart';
 import '../utils/app_log.dart';
 import '../utils/date_format.dart';
 import '../widgets/online_grading_card.dart';
+import 'consent_screen.dart';
 
-typedef _VisitData = ({List<ImageRecord> images, Diagnosis? diagnosis});
+typedef _VisitData = ({List<ImageRecord> images, Diagnosis? diagnosis, Patient? patient});
 
 /// Full-size view of a single visit's captured image alongside its
 /// diagnosis label, confidence, and model version — the detail behind the
 /// thumbnail shown in the Patient Profile's visit history list.
 class VisitDetailScreen extends StatefulWidget {
-  const VisitDetailScreen({super.key, required this.visit, this.onlineGradingSource, this.saveService});
+  const VisitDetailScreen({
+    super.key,
+    required this.visit,
+    this.onlineGradingSource,
+    this.saveService,
+    this.consentService,
+  });
 
   final Visit visit;
 
@@ -29,6 +39,9 @@ class VisitDetailScreen extends StatefulWidget {
 
   /// Used by "Analyse again". Defaults to [VisitSaveService.instance]; injectable for tests.
   final VisitSaveService? saveService;
+
+  /// Used by the consent step opened from the online card. Defaults to [ConsentService.instance].
+  final ConsentService? consentService;
 
   @override
   State<VisitDetailScreen> createState() => _VisitDetailScreenState();
@@ -55,7 +68,26 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
     if (images.isNotEmpty && images.first.id != null) {
       diagnosis = await DatabaseHelper.instance.getDiagnosisForImage(images.first.id!);
     }
-    return (images: images, diagnosis: diagnosis);
+    // The patient's consent decides what the online card offers. If it cannot be
+    // read, the card behaves as "no consent" (the service-level gate decides anyway).
+    Patient? patient;
+    try {
+      patient = await DatabaseHelper.instance.getPatient(widget.visit.patientId);
+    } catch (e, st) {
+      AppLog.w('load patient for consent', error: e, stack: st);
+    }
+    return (images: images, diagnosis: diagnosis, patient: patient);
+  }
+
+  Future<void> _recordConsent(Patient patient) async {
+    final recorded = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => ConsentScreen(patient: patient, consentService: widget.consentService)),
+    );
+    if (recorded != true || !mounted) return;
+    // (braces on purpose: a setState callback must not return the Future)
+    setState(() {
+      _dataFuture = _load();
+    });
   }
 
   /// Re-runs the on-device analysis for a visit whose first analysis failed.
@@ -270,6 +302,8 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
                   imageId: images.first.id!,
                   imagePath: images.first.localFilePath,
                   diagnosis: diagnosis,
+                  consent: snapshot.data?.patient?.consentStatus ?? ConsentStatus.notRecorded,
+                  onRecordConsent: snapshot.data?.patient == null ? null : () => _recordConsent(snapshot.data!.patient!),
                   service: widget.onlineGradingSource,
                   onResolved: _onOnlineResolved,
                 ),

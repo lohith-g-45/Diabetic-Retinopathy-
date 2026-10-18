@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:dr_screening_app/models/diagnosis.dart';
+import 'package:dr_screening_app/services/consent_gate.dart';
 import 'package:dr_screening_app/services/online_grading_client.dart';
 import 'package:dr_screening_app/services/online_grading_service.dart';
 import 'package:dr_screening_app/widgets/online_grading_card.dart';
@@ -36,10 +37,12 @@ OnlineCardData resolve({
   OnlineGradingState state = const OnlineGradingState.idle(),
   Diagnosis? diagnosis,
   DateTime? now,
+  ConsentStatus consent = ConsentStatus.given,
 }) =>
     resolveOnlineCard(
       enabled: enabled,
       configured: configured,
+      consent: consent,
       state: state,
       diagnosis: diagnosis ?? offline(),
       now: now ?? t0,
@@ -213,6 +216,7 @@ void main() {
               imageId: 1,
               imagePath: '/photos/p.jpg',
               diagnosis: diagnosis ?? offline(),
+              consent: ConsentStatus.given,
               service: source,
               now: () => clock,
               loadDiagnosis: reload ?? (id) async => withOnline('Referable DR', 'Moderate'),

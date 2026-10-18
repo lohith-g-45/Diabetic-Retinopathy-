@@ -82,7 +82,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         content: const Text(
           'With this on, a reduced copy of each new retina photo is sent over the '
           'internet to a server to get a detailed grade.\n\n'
-          'Use test images only until patient consent is built into the app.',
+          'Photos are only sent for patients whose consent has been recorded. '
+          'Use test images only until the consent wording has been approved by your ethics committee.',
         ),
         actions: [
           TextButton(

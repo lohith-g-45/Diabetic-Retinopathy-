@@ -1,14 +1,21 @@
 import 'package:flutter/material.dart';
 
+import '../consent/consent_text.dart';
 import '../db/database_helper.dart';
 import '../models/patient.dart';
+import '../services/consent_service.dart';
+import '../utils/app_log.dart';
+import '../widgets/consent_text_view.dart';
 
 class AddPatientScreen extends StatefulWidget {
-  const AddPatientScreen({super.key, this.existingPatient});
+  const AddPatientScreen({super.key, this.existingPatient, this.consentService});
 
   /// When set, the form opens pre-filled in edit mode and updates this
   /// patient instead of creating a new one.
   final Patient? existingPatient;
+
+  /// Defaults to [ConsentService.instance]. Injectable for tests.
+  final ConsentService? consentService;
 
   bool get isEditing => existingPatient != null;
 
@@ -27,6 +34,11 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
   late String _gender = widget.existingPatient?.gender ?? 'Male';
   bool _isSaving = false;
 
+  /// The doctor's explicit confirmation. NEVER pre-ticked.
+  bool _consentTicked = false;
+
+  ConsentService get _consentService => widget.consentService ?? ConsentService.instance;
+
   @override
   void dispose() {
     _nameController.dispose();
@@ -35,41 +47,72 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
     super.dispose();
   }
 
-  Future<void> _save() async {
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// [withConsent] is only used when creating a patient: true saves the patient
+  /// together with a recorded consent, false saves the patient with NO consent
+  /// (offline-only screening).
+  Future<void> _save({bool withConsent = false}) async {
     if (!_formKey.currentState!.validate()) return;
 
-    setState(() => _isSaving = true);
-
     final existing = widget.existingPatient;
-    late final Patient saved;
+    final Patient saved;
 
     if (existing == null) {
+      // Consent first: if it cannot be recorded (nobody signed in), nothing is saved.
+      ConsentRecord? consent;
+      if (withConsent) {
+        try {
+          consent = _consentService.newConsentRecord();
+        } on NoSignedInUserException {
+          _showMessage(kNoSignedInUserMessage);
+          return;
+        }
+      }
+
+      setState(() => _isSaving = true);
       final patient = Patient(
         name: _nameController.text.trim(),
         age: int.parse(_ageController.text.trim()),
         gender: _gender,
         phone: _phoneController.text.trim(),
         createdAt: DateTime.now().toIso8601String(),
+        consentGiven: consent != null,
+        consentAt: consent?.at,
+        consentVersion: consent?.version,
+        consentRecordedBy: consent?.recordedBy,
       );
-      final id = await DatabaseHelper.instance.insertPatient(patient);
-      saved = Patient(
-        id: id,
-        name: patient.name,
-        age: patient.age,
-        gender: patient.gender,
-        phone: patient.phone,
-        createdAt: patient.createdAt,
-      );
+      try {
+        // one insert: the patient and their consent are stored together or not at all
+        final id = await DatabaseHelper.instance.insertPatient(patient);
+        saved = Patient.fromMap({...patient.toMap(), 'id': id});
+      } catch (e, st) {
+        AppLog.w('save new patient', error: e, stack: st);
+        if (!mounted) return;
+        setState(() => _isSaving = false);
+        _showMessage('Could not save the patient. Nothing was stored. Please try again.');
+        return;
+      }
     } else {
-      saved = Patient(
-        id: existing.id,
+      setState(() => _isSaving = true);
+      // consent fields are carried over untouched, and updatePatient writes profile columns only
+      saved = existing.copyWithProfile(
         name: _nameController.text.trim(),
         age: int.parse(_ageController.text.trim()),
         gender: _gender,
         phone: _phoneController.text.trim(),
-        createdAt: existing.createdAt,
       );
-      await DatabaseHelper.instance.updatePatient(saved);
+      try {
+        await DatabaseHelper.instance.updatePatient(saved);
+      } catch (e, st) {
+        AppLog.w('update patient', error: e, stack: st);
+        if (!mounted) return;
+        setState(() => _isSaving = false);
+        _showMessage('Could not update the patient. Nothing was changed. Please try again.');
+        return;
+      }
     }
 
     if (!mounted) return;
@@ -136,20 +179,66 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
                 },
               ),
               const SizedBox(height: 24),
-              FilledButton(
-                onPressed: _isSaving ? null : _save,
-                child: _isSaving
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(widget.isEditing ? 'Update Patient' : 'Save Patient'),
-              ),
+              if (widget.isEditing)
+                FilledButton(
+                  key: const Key('update-patient'),
+                  onPressed: _isSaving ? null : () => _save(),
+                  child: _isSaving ? const _Spinner() : const Text('Update Patient'),
+                )
+              else ..._consentSection(context),
             ],
           ),
         ),
       ),
     );
+  }
+
+  /// The consent text, the (unticked) confirmation, and the two ways to save.
+  List<Widget> _consentSection(BuildContext context) {
+    return [
+      Card(
+        key: const Key('consent-card'),
+        child: const Padding(
+          padding: EdgeInsets.all(16),
+          child: ConsentTextView(),
+        ),
+      ),
+      const SizedBox(height: 8),
+      CheckboxListTile(
+        key: const Key('consent-checkbox'),
+        value: _consentTicked,
+        onChanged: _isSaving ? null : (value) => setState(() => _consentTicked = value ?? false),
+        title: const Text(kConsentCheckboxLabel),
+        controlAffinity: ListTileControlAffinity.leading,
+        contentPadding: EdgeInsets.zero,
+      ),
+      const SizedBox(height: 8),
+      FilledButton(
+        key: const Key('save-with-consent'),
+        onPressed: _isSaving || !_consentTicked ? null : () => _save(withConsent: true),
+        child: _isSaving ? const _Spinner() : const Text('Save patient with consent'),
+      ),
+      const SizedBox(height: 8),
+      OutlinedButton(
+        key: const Key('save-without-consent'),
+        onPressed: _isSaving ? null : () => _save(),
+        child: const Text('Save without consent (offline screening only)'),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        'Without consent the patient can still be screened on this phone. '
+        'Photos are not sent to the server, and consent can be recorded later.',
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      ),
+    ];
+  }
+}
+
+class _Spinner extends StatelessWidget {
+  const _Spinner();
+
+  @override
+  Widget build(BuildContext context) {
+    return const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2));
   }
 }

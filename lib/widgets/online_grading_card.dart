@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../db/database_helper.dart';
 import '../models/diagnosis.dart';
+import '../services/consent_gate.dart';
 import '../services/online_grading_client.dart';
 import '../services/online_grading_service.dart';
 import '../services/uncertainty_check.dart' show kOnlineLowConfidenceBelow;
@@ -35,6 +36,15 @@ class OnlineCardNotConfigured extends OnlineCardData {
 /// was restarted, or the photo was saved while the switch was off.
 class OnlineCardNotGraded extends OnlineCardData {
   const OnlineCardNotGraded();
+}
+
+/// The switch is on and a key is present, but the patient has no consent on
+/// record (never recorded, or withdrawn): nothing is uploaded.
+class OnlineCardConsentNeeded extends OnlineCardData {
+  const OnlineCardConsentNeeded({required this.withdrawn});
+
+  /// True if consent was given once and withdrawn (it can be recorded again).
+  final bool withdrawn;
 }
 
 class OnlineCardWaiting extends OnlineCardData {
@@ -86,6 +96,10 @@ String onlineFailureMessage(OnlineGradingState state) {
       return 'Could not reach the server.$offlineHint';
     case OnlineFailure.saveFailed:
       return 'The server answered, but the result could not be saved on this phone.';
+    case OnlineFailure.consentRequired:
+      return 'Patient consent is needed for online grading.';
+    case OnlineFailure.consentCheckFailed:
+      return 'Could not check patient consent, so nothing was sent. Please try again.';
     case null:
       return 'Online grading did not finish.';
   }
@@ -96,12 +110,17 @@ bool _retryCanHelp(OnlineFailure? failure) =>
     failure != OnlineFailure.notConfigured &&
     failure != OnlineFailure.photoTooLarge &&
     failure != OnlineFailure.unreadablePhoto;
+// (consentRequired is retryable: the consent may have been recorded since.)
 
 /// Decides what the card shows. Precedence: running > a stored/just-finished
-/// result > off > not configured > failed > not graded yet.
+/// result > off > not configured > consent needed > failed > not graded yet.
+///
+/// [consent] is the patient's consent as the screen last read it. The real gate
+/// is in [OnlineGradingService]; this only decides what to tell the doctor.
 OnlineCardData resolveOnlineCard({
   required bool enabled,
   required bool configured,
+  required ConsentStatus consent,
   required OnlineGradingState state,
   required Diagnosis diagnosis,
   required DateTime now,
@@ -125,6 +144,9 @@ OnlineCardData resolveOnlineCard({
 
   if (!enabled) return const OnlineCardOff();
   if (!configured) return const OnlineCardNotConfigured();
+  if (consent != ConsentStatus.given) {
+    return OnlineCardConsentNeeded(withdrawn: consent == ConsentStatus.withdrawn);
+  }
   if (state.phase == OnlineGradingPhase.failed) {
     return OnlineCardFailed(
       message: onlineFailureMessage(state),
@@ -139,9 +161,12 @@ OnlineCardData resolveOnlineCard({
 // ---------------------------------------------------------------------------
 
 class OnlineGradingCardView extends StatelessWidget {
-  const OnlineGradingCardView({super.key, required this.data, this.onRetry});
+  const OnlineGradingCardView({super.key, required this.data, this.onRetry, this.onRecordConsent});
 
   final OnlineCardData data;
+
+  /// Used by the "Record consent" button of the consent-needed state.
+  final VoidCallback? onRecordConsent;
 
   /// Used by the Retry / "Grade online" buttons.
   final VoidCallback? onRetry;
@@ -190,6 +215,30 @@ class OnlineGradingCardView extends StatelessWidget {
           'Not available in this build (no server key).',
           key: const Key('online-card-not-configured'),
           style: muted,
+        );
+
+      case OnlineCardConsentNeeded():
+        return Column(
+          key: const Key('online-card-consent-needed'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.lock_outline, size: 20, color: theme.colorScheme.primary),
+                const SizedBox(width: 8),
+                const Expanded(child: Text('Patient consent is needed for online grading')),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text('Nothing has been sent. The on-device result above is not affected.', style: muted),
+            const SizedBox(height: 8),
+            FilledButton.tonal(
+              key: const Key('online-card-record-consent'),
+              onPressed: onRecordConsent,
+              child: const Text('Record consent'),
+            ),
+          ],
         );
 
       case OnlineCardNotGraded():
@@ -349,6 +398,8 @@ class OnlineGradingCard extends StatefulWidget {
     required this.imageId,
     required this.imagePath,
     required this.diagnosis,
+    required this.consent,
+    this.onRecordConsent,
     this.service,
     this.loadDiagnosis,
     this.now,
@@ -358,6 +409,12 @@ class OnlineGradingCard extends StatefulWidget {
   final int imageId;
   final String imagePath;
   final Diagnosis diagnosis;
+
+  /// The patient's consent as the screen last read it (decides what is shown).
+  final ConsentStatus consent;
+
+  /// Opens the consent step; shown as a button when consent is needed.
+  final VoidCallback? onRecordConsent;
 
   /// Defaults to [OnlineGradingService.instance].
   final OnlineGradingStatusSource? service;
@@ -459,9 +516,10 @@ class _OnlineGradingCardState extends State<OnlineGradingCard> {
       state: _state.value,
       diagnosis: _diagnosis,
       now: _now(),
+      consent: widget.consent,
     );
     _report(data);
-    return OnlineGradingCardView(data: data, onRetry: _retry);
+    return OnlineGradingCardView(data: data, onRetry: _retry, onRecordConsent: widget.onRecordConsent);
   }
 
   /// Tells the parent about the online result this build is showing, once per

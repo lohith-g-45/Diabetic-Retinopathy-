@@ -47,7 +47,7 @@ void main() {
   Future<({Visit visit, int imageId})> seed(Diagnosis Function(int imageId) diagnosis) async {
     final db = DatabaseHelper.instance;
     final patientId = await db.insertPatient(
-      Patient(name: 'Test Patient', age: 50, gender: 'F', phone: '9000000000', createdAt: '2026-10-18T10:00:00'),
+      Patient(name: 'Test Patient', age: 50, gender: 'F', phone: '9000000000', createdAt: '2026-10-18T10:00:00', consentGiven: true, consentAt: '2026-10-18T09:00:00', consentVersion: 'v1', consentRecordedBy: 'uid-test'),
     );
     final visitId = await db.insertVisit(Visit(patientId: patientId, visitDate: '2026-10-18', eyeSide: 'L'));
     final imageId = await db.insertImage(

@@ -59,7 +59,7 @@ void main() {
 
     expect(find.byKey(const Key('online-notice')), findsOneWidget);
     expect(find.text('Photos will be sent to a server'), findsOneWidget);
-    expect(find.textContaining('Use test images only until patient consent is built into the app.'), findsOneWidget);
+    expect(find.textContaining('Photos are only sent for patients whose consent has been recorded.'), findsOneWidget);
     // nothing has been switched on yet
     expect(s.enabled, isFalse);
 
