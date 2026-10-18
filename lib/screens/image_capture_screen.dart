@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import '../models/image_record.dart';
 import '../models/patient.dart';
 import '../models/visit.dart';
 import '../services/dr_inference_service.dart';
+import '../services/online_grading_service.dart';
 
 class ImageCaptureScreen extends StatefulWidget {
   const ImageCaptureScreen({super.key, required this.patient});
@@ -85,6 +87,21 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
     return newPath;
   }
 
+  /// Starts the optional online detailed grading in the background, after the
+  /// offline result has been saved. Fire-and-forget: it never delays or changes
+  /// the offline flow, and any problem here is swallowed. Returns true if a
+  /// grading was started (so the dialog can mention it).
+  Future<bool> _startOnlineGrading(int imageId, String imagePath) async {
+    try {
+      final service = OnlineGradingService.instance;
+      if (!await service.willGrade()) return false;
+      unawaited(service.enqueue(imageId, imagePath));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _save() async {
     if (_pickedFile == null || _imageSourceValue == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -119,6 +136,7 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
     setState(() => _savingLabel = 'Analyzing...');
 
     DrPrediction? prediction;
+    var onlineGradingStarted = false;
     try {
       prediction = await DrInferenceService.instance.predict(savedPath);
       final diagnosis = Diagnosis(
@@ -128,6 +146,8 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
         modelVersion: DrInferenceService.modelVersion,
       );
       await DatabaseHelper.instance.insertDiagnosis(diagnosis);
+      // The offline result is saved; only now may online grading start.
+      onlineGradingStarted = await _startOnlineGrading(imageId, savedPath);
     } catch (e) {
       // Visit and image are already saved regardless — analysis failing
       // shouldn't lose the doctor's capture. Surface it and move on.
@@ -154,7 +174,8 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
           title: Text(prediction.label),
           content: Text(
             'Confidence: ${(prediction.confidence * 100).toStringAsFixed(1)}%\n\n'
-            'This is an on-device screening estimate, not a clinical diagnosis.',
+            'This is an on-device screening estimate, not a clinical diagnosis.'
+            '${onlineGradingStarted ? '\n\nDetailed grading will appear in the visit.' : ''}',
           ),
           actions: [
             FilledButton(
