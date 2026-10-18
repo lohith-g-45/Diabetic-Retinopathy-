@@ -148,7 +148,6 @@ Model level, same on-device `.tflite`, 40 parity images: **new port vs Pipeline 
 
 JPEG decoder (information): the pure-Dart JPEG decoder differs from libjpeg (mean 0.0015-0.0023, raw max up to 0.137), which makes 2 of the 5 JPEG cases miss the 99.9th-percentile target when run from the file (mean 0.0062, worst 99.9th pct 0.078). Flutter's platform codec (`dart:ui` `instantiateImageCodec`, run in the Flutter desktop test environment) reproduced libjpeg's pixels **exactly** (0 differing samples) on all 5 JPEGs, and was faster there (12-204 ms vs 57-793 ms). It returns RGBA bytes and is called from the main isolate (how it behaves on a phone is not measured). Not added.
 
-Not yet done: the on-device run, the phone timing/memory for a 12 MP JPEG, the fresh-100 evaluation (Stage 3).
 
 ### Model level for the 5 JPEG cases (n = 5: far too small to conclude anything)
 
@@ -202,3 +201,85 @@ when first written and were measured and corrected here: the border-speck counts
 RGB2GRAY: 50 and 29 pixels, not 54 and 31), the real-image inverse-LAB rate (9.26%, measured on the
 Dart port itself), the claim that CLAHE is exact (now measured: 0 of 752,640 pixels differ) and the
 description of the platform codec (softened to what was measured).
+
+## Stage 3 results - on the phone (Samsung Galaxy M14 5G, debug build of this branch, `integration_test/offline_preprocessing_device_test.dart`, run with `--no-uninstall`)
+
+Method: the app's own path (`DrPreprocessor.preprocessFile` on a background isolate, pure-Dart JPEG
+decoder) then the on-device `assets/models/dr_model.tflite`, threshold 0.5. Reference = Pipeline A run in
+Python/OpenCV (RGB2GRAY) with the same `.tflite` on the PC. No setting was changed after seeing results;
+the 100 fresh images were first read only for this run. Targets: label agreement >= 39/40 and >= 97/100,
+mean |P_phone - P_A| on true negatives <= 0.03.
+
+| Run | Images | Label agreement | Mean abs dP, true negatives | Mean abs dP, all / max | Targets |
+|---|---|---|---|---|---|
+| 1. parity40 PNG | 40 | **40/40** | **0.0089** (n = 20) | 0.0053 / 0.0839 | met |
+| 2. parity100 PNG (fresh) | 100 | **100/100** | **0.0076** (n = 50) | 0.0053 / 0.1127 | met |
+| 3a. parity40 as JPEG q90, pure-Dart decoder (reference: Pipeline A on the same JPEG) | 40 | **40/40** | **0.0147** (n = 20) | 0.0117 / 0.1204 | met |
+
+Before the port (earlier on-device run of the old pipeline on the 40 PNG): 38/40 and 0.1323.
+
+Accuracy / sensitivity / specificity against the true labels (confusion rows = true, columns = predicted):
+
+| Set | Pipeline A | Phone |
+|---|---|---|
+| 40 PNG | 97.5% / 100% (20/20) / 95% (19/20); [[TN 19, FP 1], [FN 0, TP 20]] | identical: 97.5% / 100% / 95%; [[19, 1], [0, 20]] |
+| 100 PNG | 95.0% / 94% (47/50) / 96% (48/50); [[TN 48, FP 2], [FN 3, TP 47]] | identical: 95.0% / 94% / 96%; [[48, 2], [3, 47]] |
+| 40 JPEG | 97.5% / 100% / 95%; [[19, 1], [0, 20]] | identical: 97.5% / 100% / 95%; [[19, 1], [0, 20]] |
+
+The 100-image run by true grade (phone label vs Pipeline A label; "DR" = the model's referable-DR label):
+
+| True grade | n | A says DR | Phone says DR | Phone agrees with A | Mean abs dP |
+|---|---|---|---|---|---|
+| 0 | 50 | 2 | 2 | 50/50 | 0.0076 |
+| 1 | 7 | 6 | 6 | 7/7 | 0.0016 |
+| 2 | 34 | 32 | 32 | 34/34 | 0.0034 |
+| 3 | 3 | 3 | 3 | 3/3 | 0.0009 |
+| 4 | 6 | 6 | 6 | 6/6 | 0.0027 |
+
+**100 images, 34 of them moderate (grade 2) and only 3 grade 3 and 6 grade 4, say little about Severe
+and Proliferative.** The agreement there is 9/9, which is far too few images to conclude anything.
+
+### JPEG decoder decision (rule above)
+
+The pure-Dart decoder met every target on the phone (run 3a), so by the decision rule it stays the
+default and the platform codec was **not** tried on the phone (the `parity_platform` mode in the device
+test exists but was not run). The desktop finding (platform codec is pixel-identical to libjpeg) stays a
+recorded option, not a measurement on the phone.
+
+### Time on the phone
+
+Preprocessing (decode + crop + resize + contrast, on the background isolate): PNG runs mean 701 ms (40)
+and 851 ms (100), slowest 2.0 s and 2.6 s; JPEG run mean 528 ms, slowest 1.45 s (the 12.2 MP image).
+Model run mean 160-220 ms, max 592 ms. Nothing above 5 s.
+
+### Large photos on the phone (one at a time; no crash, no out-of-memory)
+
+| Photo | Pixels | Result | Preprocessing time | `dumpsys meminfo` TOTAL PSS right after (KB) |
+|---|---|---|---|---|
+| `camera_test.jpg` (Galaxy M14 camera, 5.83 MB; a keyboard, not an eye - decode/memory/EXIF only) | 3060 x 4080 after rotation (stored 4080 x 3060, EXIF Orientation 6) | ran | **3.3 s** | 334,298 |
+| synthetic noisy JPEG | 4000 x 3000 (12.0 MP) | ran | 1.25 s | 328,824 |
+| synthetic noisy JPEG | 5000 x 5000 (25.0 MP) | ran | 2.4 s | 331,939 |
+| synthetic noisy JPEG | 8160 x 6120 (49.9 MP) | ran | **4.2 s** (close to the 5 s flag) | 332,247 |
+
+* The meminfo snapshots were taken right after each result while the process was held open. They show
+  the steady state (about 330 MB PSS, about 53 MB native heap), **not the peak during decoding**, which
+  was not captured; the absence of a crash is the only evidence about the peak.
+* EXIF: the camera photo is stored with Orientation 6. The Dart decoder already returns it rotated
+  (3060 x 4080, EXIF tag reported as 1 afterwards), and the phone tensor matches OpenCV's (EXIF applied)
+  within mean 0.0059, 99.9th percentile 0.039, raw max 0.059 (0.014% of samples above 0.05); it is far
+  from the un-rotated pipeline (mean 0.206). Consequence: for rotated JPEGs the decoder makes the rotated
+  full-size copy itself, so the "no full-size copy" property holds only for upright images.
+* Do not read anything medical into the camera photo's prediction (P 0.9475); it is not an eye.
+
+### Limits
+
+* Dataset photos only (APTOS-derived PNGs and JPEG copies made from them), not clinic or camera
+  photographs of eyes; n = 40 and n = 100, mostly grades 0 and 2.
+* The 40 JPEGs are re-encodes of the same 40 images as the PNG run, not independent images.
+* The model's accuracy is not what is measured here: the phone is compared with Pipeline A, which
+  itself misclassifies 1 of 40 and 5 of 100 (same images, same labels on both).
+* Phone model runs differ from the desktop run by more than expected on a few near-boundary images
+  (for example `a1b28bcbce00`: |dP| 0.084 on the phone vs 0.025 predicted from the desktop tensors);
+  the cause was not investigated (different CPU/XNNPACK float behaviour is a possibility, not shown).
+* One phone (Galaxy M14 5G), one debug build; release-mode speed and memory are not measured.
+* The synthetic large JPEGs are noisy discs, not retinal photographs.
