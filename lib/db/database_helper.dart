@@ -54,7 +54,9 @@ class DatabaseHelper {
   ///  2 - diagnoses gain the nullable online-grading columns detailed_grade,
   ///      class_probabilities (JSON text) and online_model_version; new
   ///      app_settings key/value table (online grading switch)
-  static const int schemaVersion = 2;
+  ///  3 - patients gain consent_given (NOT NULL DEFAULT 0), consent_at,
+  ///      consent_version, consent_recorded_by, consent_withdrawn_at
+  static const int schemaVersion = 3;
 
   /// Upgrades an existing database in place. Existing rows are kept: the new
   /// diagnoses columns are nullable and start out NULL.
@@ -64,6 +66,15 @@ class DatabaseHelper {
       await db.execute('ALTER TABLE diagnoses ADD COLUMN class_probabilities TEXT');
       await db.execute('ALTER TABLE diagnoses ADD COLUMN online_model_version TEXT');
       await _createSettingsTable(db);
+    }
+    if (oldVersion < 3) {
+      // Additive only: every existing patient keeps all their data and starts
+      // with consent_given = 0 ("not recorded").
+      await db.execute('ALTER TABLE patients ADD COLUMN consent_given INTEGER NOT NULL DEFAULT 0');
+      await db.execute('ALTER TABLE patients ADD COLUMN consent_at TEXT');
+      await db.execute('ALTER TABLE patients ADD COLUMN consent_version TEXT');
+      await db.execute('ALTER TABLE patients ADD COLUMN consent_recorded_by TEXT');
+      await db.execute('ALTER TABLE patients ADD COLUMN consent_withdrawn_at TEXT');
     }
   }
 
@@ -84,7 +95,12 @@ class DatabaseHelper {
         age INTEGER NOT NULL,
         gender TEXT NOT NULL,
         phone TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        consent_given INTEGER NOT NULL DEFAULT 0,
+        consent_at TEXT,
+        consent_version TEXT,
+        consent_recorded_by TEXT,
+        consent_withdrawn_at TEXT
       )
     ''');
 
@@ -136,12 +152,67 @@ class DatabaseHelper {
 
   Future<void> updatePatient(Patient patient) async {
     final db = await database;
+    // Profile columns only: editing a patient must never touch their consent.
     await db.update(
       'patients',
-      patient.toMap()..remove('id'),
+      patient.toProfileMap(),
       where: 'id = ?',
       whereArgs: [patient.id],
     );
+  }
+
+  /// Records consent for an existing patient (also re-records after a
+  /// withdrawal: the withdrawal date is cleared and the date/version/uid are
+  /// replaced). Refuses an empty [recordedBy] - consent is never stored without
+  /// knowing who recorded it. Returns the number of rows updated (0 = no such patient).
+  Future<int> setPatientConsent(
+    int patientId, {
+    required String at,
+    required String version,
+    required String recordedBy,
+  }) async {
+    if (recordedBy.trim().isEmpty) throw ArgumentError.value(recordedBy, 'recordedBy', 'must not be empty');
+    if (version.trim().isEmpty) throw ArgumentError.value(version, 'version', 'must not be empty');
+    final db = await database;
+    return db.update(
+      'patients',
+      {
+        'consent_given': 1,
+        'consent_at': at,
+        'consent_version': version,
+        'consent_recorded_by': recordedBy,
+        'consent_withdrawn_at': null,
+      },
+      where: 'id = ?',
+      whereArgs: [patientId],
+    );
+  }
+
+  /// Withdraws consent: consent_given becomes 0 and the date is recorded. The
+  /// earlier consent date/version/uid are kept as history; no visit, photo or
+  /// result is touched. Returns the number of rows updated.
+  Future<int> withdrawPatientConsent(int patientId, {required String at}) async {
+    final db = await database;
+    return db.update(
+      'patients',
+      {'consent_given': 0, 'consent_withdrawn_at': at},
+      where: 'id = ?',
+      whereArgs: [patientId],
+    );
+  }
+
+  /// The patient an image belongs to (image -> visit -> patient), or null.
+  Future<Patient?> getPatientForImage(int imageId) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT p.* FROM patients p '
+      'JOIN visits v ON v.patient_id = p.id '
+      'JOIN images i ON i.visit_id = v.id '
+      'WHERE i.id = ?',
+      [imageId],
+    );
+    if (rows.isEmpty) return null;
+    return Patient.fromMap(rows.first);
   }
 
   /// Deletes a patient and every visit/image/diagnosis linked to them

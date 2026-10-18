@@ -80,7 +80,7 @@ void main() {
         .toList();
   }
 
-  test('version-1 database is upgraded to version 2 and keeps every row', () async {
+  test('version-1 database is upgraded (through v2) to the current version and keeps every row', () async {
     // ---- build a database with the OLD schema and sample rows ----
     final old = await databaseFactoryFfi.openDatabase(
       oldDbPath,
@@ -147,7 +147,7 @@ void main() {
 
     expect(beforeVersion, 1);
     expect(afterVersion, DatabaseHelper.schemaVersion);
-    expect(afterVersion, 2);
+    expect(afterVersion, 3);
 
     // every existing row kept, with identical old values
     for (final t in ['patients', 'visits', 'images', 'diagnoses']) {
@@ -219,6 +219,7 @@ void main() {
     DatabaseHelper.testDbPath = oldDbPath;
     final upgraded = await DatabaseHelper.instance.database;
     final upgradedDiag = await tableInfo(upgraded, 'diagnoses');
+    final upgradedPatients = await tableInfo(upgraded, 'patients');
     final upgradedSettings = await tableInfo(upgraded, 'app_settings');
     await DatabaseHelper.instance.close();
 
@@ -226,8 +227,9 @@ void main() {
     DatabaseHelper.testDbPath = freshDbPath;
     final fresh = await DatabaseHelper.instance.database;
     expect(await tableInfo(fresh, 'diagnoses'), upgradedDiag);
+    expect(await tableInfo(fresh, 'patients'), upgradedPatients);
     expect(await tableInfo(fresh, 'app_settings'), upgradedSettings);
-    expect((await fresh.rawQuery('PRAGMA user_version')).first.values.first, 2);
+    expect((await fresh.rawQuery('PRAGMA user_version')).first.values.first, 3);
   });
 
   test('Diagnosis tolerates a damaged class_probabilities value', () {
