@@ -33,12 +33,17 @@ not touched.
 ### OpenCV version
 
 Reference implementation used for the goldens: OpenCV 5.0.0.93
-(`test/tools/make_preprocessing_goldens.py`). Checked against other builds on the 10 PNG cases
-(whole pipeline, same code, compared with the 5.0.0.93 goldens): **OpenCV 4.14.0 and 4.8.1 give
-bit-identical results** - crop box identical on 10/10, resize identical, final tensor difference
-exactly 0 (mean, 99.9th percentile and raw max all 0). The goldens were not switched to 4.x. The
-version the trainer actually used (Kaggle) is still to be confirmed.
+(`test/tools/make_preprocessing_goldens.py`). **The Kaggle notebook that trained the model used
+OpenCV 4.14.0** (told by the project owner). Two checks of 4.x against the 5.0.0.93 goldens:
 
+* First check, **10 PNG cases only**: OpenCV 4.14.0 and 4.8.1 gave bit-identical results (crop box,
+  resize and final tensor all identical). That result covered only those 10 cases.
+* Full check on **all 40 parity images** (Pipeline A, final 224x224x3 tensor, 0-1 scale), OpenCV
+  4.14.0 vs 5.0.0.93: crop boxes that differ **0 / 40**; images whose tensor differs at all
+  **0 / 40**; mean |diff| 0.00000000 (worst 0.00000000); raw max |diff| 0.00000000.
+
+The goldens were not switched to 4.x (they are identical anyway on these images). The 8-bit RGB->LAB
+check below was run against OpenCV 5.0.0.93 only.
 ## Targets (written before porting)
 
 Tensor level, per image vs Pipeline A, 224x224x3 on the 0-1 scale:
@@ -106,10 +111,10 @@ Reading it:
 * **Crop:** the old code finds the box on a 400 px nearest-neighbour copy with
   "mean of R,G,B > 7". Pipeline A scans the full-resolution image with a
   weighted grey > 10, and on some images its box is set by a few isolated
-  specks in the black border. Checked on two images: for `2b2f5a0f880d` the
-  148-px strip that A keeps and the old code cuts off holds only 54 pixels above
-  the threshold (of 227,328, i.e. 0.024%); for `69f43381317b` the 182-px strip holds
-  31 (0.011%); the dense picture starts at about column 326 in both. So A's box
+  specks in the black border. Checked on two images (re-measured with RGB2GRAY): for `2b2f5a0f880d` the
+  148-px strip that A keeps and the old code cuts off holds only 50 pixels above
+  the threshold (of 227,328, i.e. 0.022%); for `69f43381317b` the 182-px strip holds
+  29 (0.010%); the dense picture starts at about column 326 in both. So A's box
   is sensitive to stray pixels, and a faithful port has to scan the full-resolution
   image the same way. (JPEG compression changes such specks, so A's own box can
   move between a PNG and its JPEG copy.)
@@ -134,13 +139,66 @@ Per-stage golden tests, each stage fed with the previous stage's golden output (
 | crop box | identical on 10/10 PNG and 5/5 JPEG (from libjpeg pixels); 40/40 identical on the 40 parity images. OpenCV-exact 8-bit gray (`(R*9798+G*19235+B*3735+16384)>>15`, verified on all 2^24 colours), full-resolution scan, no extra copy |
 | resize 224 | **exact** (mean 0, max 0) on all 15; OpenCV's 11-bit weights and its vectorised vertical formula |
 | RGB -> LAB | **exact on all 2^24 colours** (tables as OpenCV; one table entry, 324, needs -1 vs a correctly rounded float32 cube root) |
-| LAB -> RGB | float formula, not OpenCV's integer path: 1 grey level off on ~3% (random colours) to ~9% (real images) of samples, mean abs 0.0001-0.0004 |
-| CLAHE | exact algorithm; together with LAB: mean 0.0004, 99.9th pct 0.0039, raw max 0.0039, 0% of pixels > 0.05 (all from the inverse-LAB rounding) |
+| LAB -> RGB | float formula, not OpenCV's integer path. Dart port vs OpenCV: 2.82% of samples differ on 262,912 random Lab colours (max 2 levels, mean abs 0.00011); **9.26%** of samples differ on the 15 real post-CLAHE images (209,057 of 2,257,920; always exactly 1 level, mean abs 0.00036) |
+| CLAHE | **exact**: the L plane after CLAHE is identical to OpenCV's on all 15 cases (0 of 752,640 pixels differ). The LAB -> CLAHE -> RGB stage: mean 0.0004 (worst 0.0006), 99.9th pct 0.0039, raw max 0.0039, 0% of pixels > 0.05 - the whole remaining difference is the 1-level inverse-LAB rounding above |
 | scaling /255 | exact |
 | **end to end, port alone** | mean 0.0004 (worst 0.0006), 99.9th pct 0.0039, raw max 0.0039 - targets met 15/15; on all 40 parity images: 40/40 meet, worst mean 0.00059 |
 
 Model level, same on-device `.tflite`, 40 parity images: **new port vs Pipeline A: 40/40 labels agree, mean |dP| on negatives 0.0046 (target <= 0.03), max |dP| 0.0248**. Old phone pipeline (measured on the phone): 38/40, 0.1323, max 0.655. Accuracy / sensitivity / specificity vs the true labels: Pipeline A and the new port both 97.5% / 100% / 95% (confusion [[19,1],[0,20]]); old phone pipeline 92.5% / 100% / 85% ([[17,3],[0,20]]).
 
-JPEG decoder (information): the pure-Dart JPEG decoder differs from libjpeg (mean 0.0015-0.0023, raw max up to 0.137), which makes 2 of the 5 JPEG cases miss the 99.9th-percentile target when run from the file (mean 0.0062, worst 99.9th pct 0.078). Flutter's platform codec (`dart:ui`, Skia/libjpeg-turbo) reproduced libjpeg's pixels **exactly** (0 differing samples) on all 5 JPEGs on desktop, and was faster; it needs the UI isolate and a 4-channel buffer. Not added; proposed as the fix if JPEG tensors must meet the targets. Not yet measured on the phone.
+JPEG decoder (information): the pure-Dart JPEG decoder differs from libjpeg (mean 0.0015-0.0023, raw max up to 0.137), which makes 2 of the 5 JPEG cases miss the 99.9th-percentile target when run from the file (mean 0.0062, worst 99.9th pct 0.078). Flutter's platform codec (`dart:ui` `instantiateImageCodec`, run in the Flutter desktop test environment) reproduced libjpeg's pixels **exactly** (0 differing samples) on all 5 JPEGs, and was faster there (12-204 ms vs 57-793 ms). It returns RGBA bytes and is called from the main isolate (how it behaves on a phone is not measured). Not added.
 
 Not yet done: the on-device run, the phone timing/memory for a 12 MP JPEG, the fresh-100 evaluation (Stage 3).
+
+### Model level for the 5 JPEG cases (n = 5: far too small to conclude anything)
+
+Same on-device `.tflite`; reference = Pipeline A on the JPEG file (libjpeg). Two ways of running the
+Dart port: (b) from the stored libjpeg pixels (the port alone), (a) from the file with the pure-Dart
+JPEG decoder.
+
+| image | true | P(A) | P(b) | abs dP (b) | P(a) | abs dP (a) | labels A/b/a |
+|---|---|---|---|---|---|---|---|
+| e893e86dde94 | 0 | 0.0786 | 0.0795 | 0.0009 | 0.1137 | 0.0351 | 0/0/0 |
+| a627eb8c08c5 | 0 | 0.0265 | 0.0243 | 0.0022 | 0.0315 | 0.0050 | 0/0/0 |
+| 2b2f5a0f880d | 0 | 0.0021 | 0.0023 | 0.0001 | 0.0027 | 0.0006 | 0/0/0 |
+| bb45257258cc | 1 | 0.5115 | 0.5356 | 0.0241 | 0.5790 | 0.0676 | 1/1/1 |
+| 498f143c0374 | 1 | 1.0000 | 1.0000 | 0.0000 | 1.0000 | 0.0000 | 1/1/1 |
+
+(b) label agreement 5/5, mean abs dP 0.0055, max 0.0241. (a) label agreement 5/5, mean abs dP 0.0217,
+max 0.0676. With five images this says nothing about agreement rates or error rates; it only shows
+that the decoder difference moves a probability by up to about 0.07 on this sample.
+
+### Peak memory and time on desktop (12.2 MP image)
+
+Measured with the plain Dart VM (`dart --packages=... mem_probe.dart`; one fresh process per case),
+reading `ProcessInfo.maxRss` (peak resident set of the whole process, includes the background
+isolate) after the run and `ProcessInfo.currentRss` just before it. The VM idle at 314-316 MiB
+(it holds the compiled program), so the useful figure is "peak minus idle":
+
+| input (4288x2848) | path | peak RSS | peak minus idle | time |
+|---|---|---|---|---|
+| PNG 4.6 MiB | app path (`preprocessFile`, no full-size copy) | 399 MiB | **85 MiB** | 1.6 s |
+| PNG 4.6 MiB | step-by-step test path (makes a cropped copy) | 418 MiB | 102 MiB | 1.6 s |
+| JPEG q90 0.7 MiB | app path | 474 MiB | **158 MiB** | 1.0 s |
+| JPEG q90 0.7 MiB | step-by-step test path | 502 MiB | 185 MiB | 1.0 s |
+
+A raw 12.2 MP RGB buffer is 36.6 MB, so the app path costs about 2.3x (PNG) to 4.3x (JPEG; the
+pure-Dart JPEG decoder keeps per-component planes while decoding) that. This is a desktop Dart VM,
+not an Android phone: the phone figure and the time on a phone (to be flagged if over 5 s) are not
+measured yet (Stage 3).
+
+### Decision rule for the JPEG decoder
+
+Keep the pure-Dart JPEG decoder for now. Adopt the platform codec (`dart:ui`) only if the
+phone-side JPEG results (Stage 3, real phone-side runs on JPEG inputs) miss the model-level targets
+(label agreement below 97% or mean |dP| on negatives above 0.03); if they meet the targets with
+the pure-Dart decoder, keep it and leave this item as a recorded risk.
+
+### What was checked when this file was reviewed
+
+The numbers above were re-checked against the actual run output (test summaries, the per-stage
+tables, the model-level script output and the memory probe). Four statements had not been verified
+when first written and were measured and corrected here: the border-speck counts (re-measured with
+RGB2GRAY: 50 and 29 pixels, not 54 and 31), the real-image inverse-LAB rate (9.26%, measured on the
+Dart port itself), the claim that CLAHE is exact (now measured: 0 of 752,640 pixels differ) and the
+description of the platform codec (softened to what was measured).
