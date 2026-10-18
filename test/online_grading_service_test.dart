@@ -12,6 +12,7 @@ import 'package:dr_screening_app/models/diagnosis.dart';
 import 'package:dr_screening_app/models/image_record.dart';
 import 'package:dr_screening_app/models/patient.dart';
 import 'package:dr_screening_app/models/visit.dart';
+import 'package:dr_screening_app/services/consent_gate.dart';
 import 'package:dr_screening_app/services/online_grading_client.dart';
 import 'package:dr_screening_app/services/online_grading_service.dart';
 import 'package:dr_screening_app/services/upload_copy_builder.dart';
@@ -75,8 +76,12 @@ void main() {
     ConnectivityHint? hint,
     String? baseUrl,
     DateTime Function()? clock,
+    Future<ConsentStatus?> Function(int imageId)? consentLookup,
   }) {
     return OnlineGradingService(
+      // these tests are about grading, not consent: the patient has consented
+      // unless a test passes its own lookup (consent has its own test file)
+      consentLookup: consentLookup ?? (_) async => ConsentStatus.given,
       client: OnlineGradingClient(baseUrl: baseUrl ?? server.baseUrl, apiKey: key, timeout: timeout),
       copyBuilder: builder,
       connectivityHint: hint ?? ConnectivityHint(lookup: (_) async => [InternetAddress.loopbackIPv4]),

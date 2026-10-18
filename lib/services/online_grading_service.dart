@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../config/online_config.dart';
 import '../db/database_helper.dart';
+import 'consent_gate.dart';
 import 'online_grading_client.dart';
 import 'upload_copy_builder.dart';
 
@@ -39,6 +40,12 @@ enum OnlineFailure {
 
   /// The server answered but the result could not be written to the local DB.
   saveFailed,
+
+  /// The patient has no consent on record (or withdrew it): nothing was sent.
+  consentRequired,
+
+  /// Consent could not be checked (database error): nothing was sent.
+  consentCheckFailed,
 }
 
 enum OnlineGradingPhase {
@@ -166,11 +173,14 @@ class OnlineGradingService implements OnlineGradingSettings, OnlineGradingStatus
     ConnectivityHint? connectivityHint,
     DatabaseHelper? database,
     DateTime Function()? clock,
+    Future<ConsentStatus?> Function(int imageId)? consentLookup,
   })  : _client = client ?? OnlineGradingClient(),
         _copyBuilder = copyBuilder ?? UploadCopyBuilder.build,
         _hint = connectivityHint ?? ConnectivityHint(),
         _db = database ?? DatabaseHelper.instance,
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now,
+        _consentLookup = consentLookup ??
+            ((imageId) async => (await (database ?? DatabaseHelper.instance).getPatientForImage(imageId))?.consentStatus);
 
   static final OnlineGradingService instance = OnlineGradingService();
 
@@ -186,6 +196,11 @@ class OnlineGradingService implements OnlineGradingSettings, OnlineGradingStatus
   final ConnectivityHint _hint;
   final DatabaseHelper _db;
   final DateTime Function() _clock;
+
+  /// image -> visit -> patient -> consent status; null if the patient is gone.
+  /// This is the gate that decides whether a photo may leave the phone, and it
+  /// lives here (not in the UI) so that no screen can bypass it.
+  final Future<ConsentStatus?> Function(int imageId) _consentLookup;
 
   final Map<int, ValueNotifier<OnlineGradingState>> _states = {};
 
@@ -210,8 +225,39 @@ class OnlineGradingService implements OnlineGradingSettings, OnlineGradingStatus
   @override
   bool get isConfigured => _client.isConfigured;
 
-  /// Whether a freshly saved image will be graded online right now.
+  /// Whether a freshly saved image will be graded online right now (switch on
+  /// and a key present). Says nothing about consent; see [willGradeImage].
   Future<bool> willGrade() async => isConfigured && await isEnabled();
+
+  /// [willGrade] AND the image's patient has consent on record. Never throws.
+  Future<bool> willGradeImage(int imageId) async {
+    try {
+      return await willGrade() && await _consentFailure(imageId) == null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Null when the patient's consent allows online grading; otherwise why not.
+  /// Any doubt (patient not found, database error) blocks the upload.
+  Future<OnlineFailure?> _consentFailure(int imageId) async {
+    final ConsentStatus? status;
+    try {
+      status = await _consentLookup(imageId);
+    } catch (_) {
+      return OnlineFailure.consentCheckFailed;
+    }
+    if (status == null) return OnlineFailure.consentRequired;
+    return consentAllows(ConsentPurpose.onlineGrading, status) ? null : OnlineFailure.consentRequired;
+  }
+
+  /// Sets the failed state and returns true if consent does not allow going on.
+  Future<bool> _blockedByConsent(int imageId, DateTime startedAt) async {
+    final failure = await _consentFailure(imageId);
+    if (failure == null) return false;
+    _set(imageId, OnlineGradingState.failed(failure, startedAt: startedAt));
+    return true;
+  }
 
   // ---- state ----
 
@@ -261,6 +307,10 @@ class OnlineGradingService implements OnlineGradingSettings, OnlineGradingStatus
         return;
       }
 
+      // Consent is checked here, when the work actually starts (not only when
+      // it was queued), so a withdrawal made while it waited is respected.
+      if (await _blockedByConsent(imageId, startedAt)) return;
+
       _set(imageId, OnlineGradingState.preparing(startedAt));
       final copy = await _copyBuilder(imagePath);
       switch (copy.status) {
@@ -274,8 +324,16 @@ class OnlineGradingService implements OnlineGradingSettings, OnlineGradingStatus
           break;
       }
 
+      // ... and once more right before the photo leaves the phone (building the
+      // copy of a large photo can take seconds).
+      if (await _blockedByConsent(imageId, startedAt)) return;
+
       _set(imageId, OnlineGradingState.uploading(startedAt));
       final result = await _client.grade(copy.jpegBytes!);
+
+      // Withdrawn while the upload was in flight: the photo is already sent and
+      // cannot be recalled, but the answer is not stored or shown.
+      if (result is OnlineGradeSuccess && await _blockedByConsent(imageId, startedAt)) return;
 
       switch (result) {
         case OnlineGradeSuccess():

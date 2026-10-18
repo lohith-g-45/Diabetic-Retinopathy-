@@ -225,7 +225,8 @@ class VisitSaveService {
   /// Fire-and-forget online grading, only after the offline result is saved.
   static Future<bool> _defaultStartOnlineGrading(int imageId, String photoPath) async {
     final service = OnlineGradingService.instance;
-    if (!await service.willGrade()) return false;
+    // switch on, key present AND the patient has consent on record
+    if (!await service.willGradeImage(imageId)) return false;
     // not awaited on purpose: it never delays or changes the offline flow
     service.enqueue(imageId, photoPath);
     return true;
