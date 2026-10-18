@@ -1,7 +1,7 @@
-"""Stage 1: goldens from Python Pipeline A (the trainer's reference), written OUTSIDE the repo (D:\\test_goldens).
+"""Goldens from Python Pipeline A (the trainer's reference), written OUTSIDE the repo (D:\\test_goldens).
 
-Pipeline A as specified:
-  crop   : gray = cv2 BGR2GRAY of the RGB image; mask = gray > 10; bounding rect of non-zero pixels
+Pipeline A (trainer code: img = cv2.cvtColor(cv2.imread(path), COLOR_BGR2RGB); gray = cv2.cvtColor(img, COLOR_RGB2GRAY)):
+  crop   : gray = cv2 RGB2GRAY of the RGB image; mask = gray > 10; bounding rect of non-zero pixels
   resize : 224x224, cv2.resize default (INTER_LINEAR)
   clahe  : RGB->LAB (cv2, 8-bit); CLAHE clipLimit 2.0, tile 8x8 on L only; LAB->RGB   (uint8, before /255)
   tensor : float32 / 255
@@ -30,10 +30,10 @@ PNG_IDS = [
 JPG_IDS = ["e893e86dde94", "a627eb8c08c5", "2b2f5a0f880d", "bb45257258cc", "498f143c0374"]
 
 
-def pipeline_a(path, gray_code=cv2.COLOR_BGR2GRAY):
+def pipeline_a(path, gray_code=cv2.COLOR_RGB2GRAY):
     bgr = cv2.imread(path, cv2.IMREAD_COLOR)
     rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    gray = cv2.cvtColor(rgb, gray_code)            # spec: BGR2GRAY applied to the RGB image
+    gray = cv2.cvtColor(rgb, gray_code)            # RGB2GRAY (the trainer's and the live server's)
     mask = (gray > 10).astype(np.uint8)
     x, y, w, h = cv2.boundingRect(mask)
     crop = rgb[y:y + h, x:x + w]
@@ -67,7 +67,7 @@ def write_case(name, kind, source_path, a, extra=None):
         crop_shape_hwc=list(a["crop"].shape), resize_shape_hwc=[224, 224, 3],
         files=dict(crop="crop.u8", resize="resize.u8", clahe="clahe.u8", tensor="tensor.f32"),
         formats="u8 = RGB interleaved row-major uint8; f32 = little-endian float32 224x224x3 (0..1)",
-        pipeline="Pipeline A (cv2 %s): gray=BGR2GRAY of RGB image, >10, boundingRect; resize INTER_LINEAR; LAB CLAHE(2.0,8x8) on L; /255" % cv2.__version__,
+        pipeline="Pipeline A (cv2 %s): gray=RGB2GRAY of RGB image, >10, boundingRect; resize INTER_LINEAR; LAB CLAHE(2.0,8x8) on L; /255" % cv2.__version__,
     )
     if kind == "jpg":
         a["rgb"].tofile(os.path.join(d, "decoded.u8"))
@@ -82,20 +82,20 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     ids = [r["id_code"] for r in csv.DictReader(open(os.path.join(SRC, "labels.csv")))]
 
-    print("== check: does the spec's BGR2GRAY-on-RGB crop box differ from the server's RGB2GRAY box? (all 40) ==")
+    print("== record: how many crop boxes would change if BGR2GRAY (the first, wrong spec) were used instead of RGB2GRAY? (all 40) ==")
     diffs = []
     for i in ids:
         p = os.path.join(SRC, i + ".png")
-        b_spec = box_only(p, cv2.COLOR_BGR2GRAY); b_srv = box_only(p, cv2.COLOR_RGB2GRAY)
-        if b_spec != b_srv: diffs.append((i, b_spec, b_srv))
+        b_rgb = box_only(p, cv2.COLOR_RGB2GRAY); b_bgr = box_only(p, cv2.COLOR_BGR2GRAY)
+        if b_rgb != b_bgr: diffs.append((i, b_rgb, b_bgr))
     print(f"   images with a different box: {len(diffs)} / 40")
-    for i, a, b in diffs: print(f"   {i}: spec(BGR2GRAY)={a}  server(RGB2GRAY)={b}")
+    for i, a, b in diffs: print(f"   {i}: RGB2GRAY={a}  BGR2GRAY={b}")
 
     print("== PNG goldens (10) ==")
     for i in PNG_IDS:
         p = os.path.join(SRC, i + ".png")
         a = pipeline_a(p)
-        write_case("png_" + i, "png", p, a, extra=dict(crop_box_alt_rgb2gray=list(box_only(p, cv2.COLOR_RGB2GRAY))))
+        write_case("png_" + i, "png", p, a, extra=dict(crop_box_alt_bgr2gray=list(box_only(p, cv2.COLOR_BGR2GRAY))))
 
     print("== JPEG goldens (5): full size, JPEG q90, written outside the repo ==")
     for i in JPG_IDS:
@@ -105,7 +105,7 @@ def main():
         assert ok
         a = pipeline_a(jp)
         write_case("jpg_" + i, "jpg", jp, a, extra=dict(source_png=os.path.join(SRC, i + ".png"),
-                                                       crop_box_alt_rgb2gray=list(box_only(jp, cv2.COLOR_RGB2GRAY)),
+                                                       crop_box_alt_bgr2gray=list(box_only(jp, cv2.COLOR_BGR2GRAY)),
                                                        jpeg_bytes=os.path.getsize(jp)))
     print("done:", sorted(os.listdir(OUT)))
 

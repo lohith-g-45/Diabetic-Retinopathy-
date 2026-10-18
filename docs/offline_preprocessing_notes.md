@@ -2,29 +2,42 @@
 
 Goal: make the app's offline preprocessing match the trainer's pipeline
 ("Pipeline A") closely enough that the on-device model sees essentially the same
-input. This file records the reference, the targets, every change to a target and
-the measured results. (Stage 1 of 3 written; Stages 2 and 3 add results.)
+input. This file records the reference, the targets, every change to a target or
+to the reference, and the measured results. (Stage 1 and the start of Stage 2
+written; later stages add results.)
 
 ## Pipeline A (the reference, from the trainer's code)
 
-1. **Crop:** `gray = cv2 BGR2GRAY of the RGB image` (note: BGR2GRAY applied to an
-   *RGB* array, i.e. weights R 0.114, G 0.587, B 0.299); `mask = gray > 10`;
-   bounding rectangle of the non-zero pixels, on the full-resolution image.
+The trainer's code is `img = cv2.cvtColor(cv2.imread(path), cv2.COLOR_BGR2RGB)` and then
+`gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)`; the live server (`D:\dr_backend\main.py`)
+uses the same `RGB2GRAY`.
+
+1. **Crop:** `gray = cv2 RGB2GRAY` of the RGB image (weights R 0.299, G 0.587,
+   B 0.114); `mask = gray > 10`; bounding rectangle of the non-zero pixels, on the
+   full-resolution image.
 2. **Resize** to 224x224 with `cv2.resize` default (INTER_LINEAR).
 3. **Contrast:** RGB -> LAB (cv2, 8-bit); CLAHE `clipLimit=2.0`, tile 8x8 on L only;
    LAB -> RGB.
 4. **Scale:** float32 / 255.
 
-Reference implementation used for the goldens: OpenCV 5.0.0.93 (`test/tools/make_preprocessing_goldens.py`).
-The cv2 version the trainer used is not known.
+### Correction to the reference (recorded)
 
-### Finding: the live server uses a different grey conversion
+The first version of the task text said the crop used "BGR2GRAY of the RGB image". That was
+wrong. The Stage 1 goldens (and the first Stage 1 numbers) were generated with BGR2GRAY on the
+RGB image. On the user's correction (RGB2GRAY, as the trainer and the live server do) **all
+goldens - PNG and JPEG - were regenerated**, the golden tests were rerun against the existing
+code, and the tables below are the corrected ones. For the record, using BGR2GRAY instead of
+RGB2GRAY changes the crop box on 16 of the 40 parity images by 1-2 px per side. The backend was
+not touched.
 
-`D:\dr_backend\main.py` computes the crop mask with `COLOR_RGB2GRAY` (weights R 0.299,
-G 0.587, B 0.114). Pipeline A, as specified, uses BGR2GRAY on the RGB image. On the
-40 parity images the two give a **different crop box on 16 of 40** images, by 1-2 px
-per side (largest 2 px, e.g. `6298468d7d75`: left edge 193 vs 191). The goldens use
-Pipeline A as specified. This is recorded here only; the backend was not changed.
+### OpenCV version
+
+Reference implementation used for the goldens: OpenCV 5.0.0.93
+(`test/tools/make_preprocessing_goldens.py`). Checked against other builds on the 10 PNG cases
+(whole pipeline, same code, compared with the 5.0.0.93 goldens): **OpenCV 4.14.0 and 4.8.1 give
+bit-identical results** - crop box identical on 10/10, resize identical, final tensor difference
+exactly 0 (mean, 99.9th percentile and raw max all 0). The goldens were not switched to 4.x. The
+version the trainer actually used (Kaggle) is still to be confirmed.
 
 ## Targets (written before porting)
 
@@ -67,21 +80,26 @@ when the folder is missing, and can be excluded with `--exclude-tags golden`.
 Each stage is tested twice: **in isolation** (fed with the previous stage's golden
 output, so a failure names the responsible stage) and **end to end**.
 
-## Stage 1 result - the existing code, before any port
+## Stage 1 result - the existing code, before any port (corrected goldens, RGB2GRAY)
 
 The refactor that made the stages testable (`DrPreprocessor`) was checked to be
 bit-identical to the old inline code on 15 files (10 PNG + 5 JPEG): max |old - new| = 0.
 
-Golden comparison of the existing implementation (15 cases; 0-1 scale):
+Golden comparison of the existing implementation (0-1 scale; target mean <= 0.01 and
+99.9th percentile <= 0.07):
 
-| Stage | mean |diff| avg (min..max) | 99.9th pct (min..max) | raw max | pixels > 0.05 | cases meeting targets |
-|---|---|---|---|---|---|
-| crop box | - | - | - | - | **2 / 15** within 1 px (median 4 px off, worst 182 px) |
-| crop array (given the golden box) | PNG exactly 0 | | | | all |
-| resize 224 (input = golden crop) | 0.0096 (0.0065..0.0122) | 0.180..0.447 | 0.777 | 1.5% | 0 / 15 |
-| CLAHE (input = golden resize) | 0.0557 (0.0303..0.0799) | 0.114..0.255 | 0.314 | 48.5% | 0 / 15 |
-| scaling /255 | exact | | | | all |
-| **end to end tensor** | **0.0727 (0.0500..0.1046)** | 0.255..0.800 | 0.933 | 55.7% | **0 / 15** |
+| Stage | src | n | mean avg (worst) | 99.9th pct (worst) | raw max | pixels > 0.05 | meeting targets |
+|---|---|---|---|---|---|---|---|
+| crop box (within 1 px) | PNG / JPEG | 10 / 5 | median 4 px off, worst 182 / 148 px | | | | 1 / 10, 1 / 5 |
+| crop array (given the golden box) | PNG | 10 | 0.0000 | 0.000 | 0.000 | 0% | 10 / 10 (exact) |
+| crop array (given the golden box) | JPEG | 5 | 0.0023 (0.0028) | 0.051 | 0.137 | 0.03% | 5 / 5 (decoder only) |
+| resize 224 (input = golden crop) | PNG | 10 | 0.0097 (0.0122) | 0.451 | 0.777 | 1.49% | 0 / 10 |
+| resize 224 (input = golden crop) | JPEG | 5 | 0.0095 (0.0117) | 0.447 | 0.757 | 1.42% | 0 / 5 |
+| CLAHE (input = golden resize) | PNG | 10 | 0.0558 (0.0785) | 0.251 | 0.310 | 49.1% | 0 / 10 |
+| CLAHE (input = golden resize) | JPEG | 5 | 0.0549 (0.0769) | 0.255 | 0.298 | 46.7% | 0 / 5 |
+| scaling /255 | all | 15 | exact | | | | all |
+| **end to end tensor** | PNG | 10 | **0.0726 (0.1046)** | 0.800 | 0.973 | 55.8% | **0 / 10** |
+| **end to end tensor** | JPEG | 5 | **0.0727 (0.0926)** | 0.647 | 0.922 | 55.3% | **0 / 5** |
 
 Reading it:
 
@@ -92,10 +110,9 @@ Reading it:
   148-px strip that A keeps and the old code cuts off holds only 54 pixels above
   the threshold (of 227,328, i.e. 0.024%); for `69f43381317b` the 182-px strip holds
   31 (0.011%); the dense picture starts at about column 326 in both. So A's box
-  is deliberately-or-not sensitive to stray pixels, and a faithful port has to scan
-  the full-resolution image the same way. (Side effect to keep in mind: JPEG
-  compression changes such specks, so A's own box can move between a PNG and its
-  JPEG copy.)
+  is sensitive to stray pixels, and a faithful port has to scan the full-resolution
+  image the same way. (JPEG compression changes such specks, so A's own box can
+  move between a PNG and its JPEG copy.)
 * **Resize:** the average error is near the target but the 99.9th percentile is large.
   The old code samples at `x * scale` (no half-pixel offset); cv2 samples at
   `(x + 0.5) * scale - 0.5`. Edges of the fundus disc differ the most.
