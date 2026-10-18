@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 6-11 (API 23-30) auto-backup rules, referenced by
+  android:fullBackupContent. Nothing is backed up: the database and the retina
+  photos must not be copied by adb or Google backup.
+-->
+<full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>
