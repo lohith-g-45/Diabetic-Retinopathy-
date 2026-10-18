@@ -165,3 +165,115 @@ class OpenCvLab {
     return out;
   }
 }
+
+// ---------------------------------------------------------------------------
+// CLAHE, 8-bit
+// ---------------------------------------------------------------------------
+
+/// `cv2.createCLAHE(clipLimit, tileGridSize=(tiles, tiles)).apply(plane)` for an
+/// 8-bit single-channel image whose size is a multiple of the tile grid.
+///
+/// Follows OpenCV's algorithm step by step, including its details:
+///  * per-tile histogram clipped at `max(int(clipLimit * tileArea / 256), 1)`;
+///  * the clipped excess is spread evenly (integer part), and the remainder is
+///    handed out one count at a time at every `256 / remainder`-th bin - the
+///    behaviour that makes one count of difference in a tile able to move its
+///    whole lookup table;
+///  * lookup table = cumulative histogram * (255 / tileArea), rounded half-even;
+///  * every pixel is blended bilinearly between the lookup tables of the four
+///    nearest tile centres, in float32, and rounded half-even.
+class OpenCvClahe {
+  const OpenCvClahe._();
+
+  static Uint8List apply(Uint8List src, int width, int height, {double clipLimit = 2.0, int tiles = 8}) {
+    if (width % tiles != 0 || height % tiles != 0) {
+      throw ArgumentError('CLAHE here needs a size divisible by the tile grid ($tiles); got ${width}x$height');
+    }
+    final tw = width ~/ tiles;
+    final th = height ~/ tiles;
+    final total = tw * th;
+    final lutScale = f32(f32(255.0) / f32(total.toDouble()));
+    final clip = math.max(f32(f32(f32(clipLimit) * total) / 256.0).toInt(), 1);
+
+    // One 256-entry lookup table per tile.
+    final luts = List<Uint8List>.generate(tiles * tiles, (_) => Uint8List(256));
+    final hist = Int32List(256);
+    for (var ty = 0; ty < tiles; ty++) {
+      for (var tx = 0; tx < tiles; tx++) {
+        hist.fillRange(0, 256, 0);
+        for (var y = ty * th; y < (ty + 1) * th; y++) {
+          final row = y * width + tx * tw;
+          for (var x = 0; x < tw; x++) {
+            hist[src[row + x]]++;
+          }
+        }
+        var clipped = 0;
+        for (var i = 0; i < 256; i++) {
+          if (hist[i] > clip) {
+            clipped += hist[i] - clip;
+            hist[i] = clip;
+          }
+        }
+        final batch = clipped ~/ 256;
+        var residual = clipped - batch * 256;
+        for (var i = 0; i < 256; i++) {
+          hist[i] += batch;
+        }
+        if (residual > 0) {
+          final step = math.max(256 ~/ residual, 1);
+          for (var i = 0; i < 256 && residual > 0; i += step, residual--) {
+            hist[i]++;
+          }
+        }
+        final lut = luts[ty * tiles + tx];
+        var sum = 0;
+        for (var i = 0; i < 256; i++) {
+          sum += hist[i];
+          lut[i] = _clamp8(rint(f32(sum * lutScale)));
+        }
+      }
+    }
+
+    // Per-row and per-column tile indices and blend weights (float32).
+    final invTh = f32(1.0 / th);
+    final invTw = f32(1.0 / tw);
+    final ty1 = Int32List(height), ty2 = Int32List(height);
+    final ya = List<double>.filled(height, 0), ya1 = List<double>.filled(height, 0);
+    for (var y = 0; y < height; y++) {
+      final tyf = f32(f32(y * invTh) - 0.5);
+      final t1 = tyf.floor();
+      ya[y] = f32(tyf - t1);
+      ya1[y] = f32(1.0 - ya[y]);
+      ty1[y] = math.max(t1, 0);
+      ty2[y] = math.min(t1 + 1, tiles - 1);
+    }
+    final tx1 = Int32List(width), tx2 = Int32List(width);
+    final xa = List<double>.filled(width, 0), xa1 = List<double>.filled(width, 0);
+    for (var x = 0; x < width; x++) {
+      final txf = f32(f32(x * invTw) - 0.5);
+      final t1 = txf.floor();
+      xa[x] = f32(txf - t1);
+      xa1[x] = f32(1.0 - xa[x]);
+      tx1[x] = math.max(t1, 0);
+      tx2[x] = math.min(t1 + 1, tiles - 1);
+    }
+
+    final out = Uint8List(src.length);
+    for (var y = 0; y < height; y++) {
+      final rowA = ty1[y] * tiles, rowB = ty2[y] * tiles;
+      final wy = ya[y], wy1 = ya1[y];
+      for (var x = 0; x < width; x++) {
+        final l = src[y * width + x];
+        final a = luts[rowA + tx1[x]][l].toDouble();
+        final b = luts[rowA + tx2[x]][l].toDouble();
+        final c = luts[rowB + tx1[x]][l].toDouble();
+        final d = luts[rowB + tx2[x]][l].toDouble();
+        final wx = xa[x], wx1 = xa1[x];
+        final top = f32(f32(f32(a * wx1) + f32(b * wx)) * wy1);
+        final bottom = f32(f32(f32(c * wx1) + f32(d * wx)) * wy);
+        out[y * width + x] = _clamp8(rint(f32(top + bottom)));
+      }
+    }
+    return out;
+  }
+}
