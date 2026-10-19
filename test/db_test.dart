@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -52,7 +53,7 @@ void main() {
     );
     final patientId = await dbHelper.insertPatient(patient);
     final savedPatient = await dbHelper.getPatient(patientId);
-    print('Patient: ${savedPatient?.toMap()}');
+    debugPrint('Patient: ${savedPatient?.toMap()}');
     expect(savedPatient, isNotNull);
     expect(savedPatient!.name, 'Test Patient');
     expect(savedPatient.age, 45);
@@ -68,7 +69,7 @@ void main() {
     );
     final visitId = await dbHelper.insertVisit(visit);
     final visitsForPatient = await dbHelper.getVisitsForPatient(patientId);
-    print('Visits for patient: ${visitsForPatient.map((v) => v.toMap())}');
+    debugPrint('Visits for patient: ${visitsForPatient.map((v) => v.toMap())}');
     expect(visitsForPatient.length, 1);
     expect(visitsForPatient.first.id, visitId);
     expect(visitsForPatient.first.eyeSide, 'L');
@@ -82,7 +83,7 @@ void main() {
     );
     final imageId = await dbHelper.insertImage(image);
     final imagesForVisit = await dbHelper.getImagesForVisit(visitId);
-    print('Images for visit: ${imagesForVisit.map((i) => i.toMap())}');
+    debugPrint('Images for visit: ${imagesForVisit.map((i) => i.toMap())}');
     expect(imagesForVisit.length, 1);
     expect(imagesForVisit.first.id, imageId);
     expect(imagesForVisit.first.source, 'uploaded');
@@ -96,7 +97,7 @@ void main() {
     );
     await dbHelper.insertDiagnosis(diagnosis);
     final savedDiagnosis = await dbHelper.getDiagnosisForImage(imageId);
-    print('Diagnosis: ${savedDiagnosis?.toMap()}');
+    debugPrint('Diagnosis: ${savedDiagnosis?.toMap()}');
     expect(savedDiagnosis, isNotNull);
     expect(savedDiagnosis!.prediction, 'No Referable DR');
     expect(savedDiagnosis.confidence, 0.87);
@@ -104,7 +105,7 @@ void main() {
 
     // ---- Search ----
     final searchResults = await dbHelper.searchPatientsByName('Test');
-    print('Search results for "Test": ${searchResults.map((p) => p.toMap())}');
+    debugPrint('Search results for "Test": ${searchResults.map((p) => p.toMap())}');
     expect(searchResults.length, 1);
     expect(searchResults.first.id, patientId);
   });

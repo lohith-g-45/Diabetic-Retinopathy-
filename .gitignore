@@ -51,3 +51,10 @@ key.properties
 *.keystore
 *.p12
 *.pfx
+
+# Internet-sourced / WhatsApp sample photos: never track images in this repository.
+# (Older commits still contain them - see README.md "Repository hygiene".)
+/dr images/
+/non dr images/
+/test images/
+/ppt images/

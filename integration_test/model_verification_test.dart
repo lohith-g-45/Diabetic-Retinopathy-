@@ -9,6 +9,7 @@
 // pulled from the APTOS validation set (that raw dataset was never
 // downloaded onto this machine) — they're the closest real substitute
 // actually available to test against.
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -26,16 +27,16 @@ void main() {
   const referableDrPath = '/sdcard/Download/referable_dr_test_case.jpg';
 
   testWidgets('dr_model.tflite loads and predict() runs on known samples', (tester) async {
-    print('--- 1. Model load + predict() ---');
+    debugPrint('--- 1. Model load + predict() ---');
 
     final noDrResult = await DrInferenceService.instance.predict(noDrPath);
-    print(
+    debugPrint(
       'Sample [known No DR]      -> label="${noDrResult.label}", '
       'confidence=${(noDrResult.confidence * 100).toStringAsFixed(1)}%',
     );
 
     final drResult = await DrInferenceService.instance.predict(referableDrPath);
-    print(
+    debugPrint(
       'Sample [known Referable DR] -> label="${drResult.label}", '
       'confidence=${(drResult.confidence * 100).toStringAsFixed(1)}%',
     );
@@ -48,7 +49,7 @@ void main() {
   });
 
   testWidgets('Diagnosis row is saved and read back correctly from the DB', (tester) async {
-    print('--- 2. Database save/retrieve ---');
+    debugPrint('--- 2. Database save/retrieve ---');
 
     // Disposable DB file, separate from the app's real data.
     DatabaseHelper.testDbPath =
@@ -94,10 +95,10 @@ void main() {
     // what's actually sitting in the database.
     final db = await DatabaseHelper.instance.database;
     final rawRows = await db.query('diagnoses', where: 'image_id = ?', whereArgs: [imageId]);
-    print('Raw diagnoses row: ${rawRows.first}');
+    debugPrint('Raw diagnoses row: ${rawRows.first}');
 
     final readBack = await DatabaseHelper.instance.getDiagnosisForImage(imageId);
-    print(
+    debugPrint(
       'Read back via getDiagnosisForImage() -> prediction="${readBack?.prediction}", '
       'confidence=${readBack?.confidence}, model_version="${readBack?.modelVersion}"',
     );
