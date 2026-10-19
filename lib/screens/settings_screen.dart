@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../config/online_config.dart';
+import '../db/encryption_service.dart';
 import '../services/data_wipe_service.dart';
 import '../services/online_grading_service.dart';
 import '../services/sync_service.dart';
@@ -10,7 +11,7 @@ import 'about_screen.dart';
 
 /// App settings. Currently one section: online detailed grading.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, this.settings, this.dataWipe, this.sync});
+  const SettingsScreen({super.key, this.settings, this.dataWipe, this.sync, this.encryption});
 
   /// Defaults to [OnlineGradingService.instance]; injectable for tests.
   final OnlineGradingSettings? settings;
@@ -20,6 +21,9 @@ class SettingsScreen extends StatefulWidget {
 
   /// Defaults to [SyncService.instance]; injectable for tests.
   final SyncService? sync;
+
+  /// Defaults to [EncryptionService.instance]; injectable for tests.
+  final EncryptionService? encryption;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -37,11 +41,75 @@ class _SettingsScreenState extends State<SettingsScreen> {
   SyncStatus? _syncStatus;
   bool _syncBusy = false;
 
+  EncryptionService get _encryption => widget.encryption ?? EncryptionService.instance;
+  bool _oldCopyAvailable = false;
+  bool _deletingOldCopy = false;
+
   @override
   void initState() {
     super.initState();
     _load();
     _loadSync();
+    _loadEncryption();
+  }
+
+  Future<void> _loadEncryption() async {
+    try {
+      final available = await _encryption.oldCopyAvailable();
+      if (mounted) setState(() => _oldCopyAvailable = available);
+    } catch (e) {
+      AppLog.w('read encryption state', error: e);
+    }
+  }
+
+  Future<void> _deleteOldCopy() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const Key('old-copy-dialog'),
+        icon: Icon(Icons.delete_outline, color: Theme.of(dialogContext).colorScheme.error, size: 36),
+        title: const Text('Delete the old unencrypted copy?'),
+        content: const Text(
+          'This permanently deletes the copy of the patient database that was kept from before encryption was '
+          'switched on. The encrypted database stays and is the one the app uses.\n\n'
+          'Do this only after you have checked that your patients and visits are all still there. '
+          'It cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('old-copy-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('old-copy-delete'),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete the old copy'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _deletingOldCopy = true);
+    String message;
+    try {
+      final left = await _encryption.deleteOldCopy();
+      message = left == null
+          ? 'Nothing was deleted: the encrypted database is not in use.'
+          : (left == 0 ? 'The old unencrypted copy was deleted.' : 'Could not delete $left file(s) of the old copy.');
+    } catch (e, st) {
+      AppLog.w('delete old unencrypted copy', error: e, stack: st);
+      message = 'Could not delete the old copy. Please try again.';
+    }
+    await _loadEncryption();
+    if (!mounted) return;
+    setState(() => _deletingOldCopy = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _loadSync() async {
@@ -262,7 +330,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       wiped = true;
       message = result.complete
           ? 'All data on this phone was deleted.'
-          : 'The records were deleted, but ${result.photoFilesFailed} photo file(s) could not be removed.';
+          : 'The records were deleted, but ${result.photoFilesFailed} file(s) could not be removed.';
     } catch (e, st) {
       AppLog.w('delete all data', error: e, stack: st);
       message = 'Could not delete the data. Nothing was changed. Please try again.';
@@ -349,6 +417,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                 ),
+                const Divider(height: 32),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    EncryptionService.describe(_encryption.plan),
+                    key: const Key('encryption-status'),
+                    style: muted,
+                  ),
+                ),
+                if (_oldCopyAvailable)
+                  ListTile(
+                    key: const Key('old-copy-tile'),
+                    leading: Icon(Icons.delete_outline, color: theme.colorScheme.error),
+                    title: const Text('Delete old unencrypted copy'),
+                    subtitle: const Text(
+                      'A copy of the database from before encryption was kept as a safety net. It is NOT encrypted. '
+                      'Delete it once you have checked your data.',
+                    ),
+                    trailing: _deletingOldCopy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : null,
+                    enabled: !_deletingOldCopy,
+                    onTap: _deleteOldCopy,
+                  ),
                 const Divider(height: 32),
                 ListTile(
                   key: const Key('about-tile'),

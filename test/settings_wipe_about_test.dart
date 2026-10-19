@@ -213,7 +213,7 @@ void main() {
       expect(popped, isNull);
     });
 
-    testWidgets('records deleted but some photos stuck: the message says how many', (tester) async {
+    testWidgets('records deleted but some files stuck: the message says how many', (tester) async {
       wipe = _FakeWipe(result: const WipeResult(photoFilesFailed: 2));
       await openSettings(tester);
       await tester.tap(find.byKey(const Key('wipe-tile')));
@@ -225,7 +225,7 @@ void main() {
       await tester.tap(find.byKey(const Key('wipe-confirm-delete')));
       await tester.pumpAndSettle();
 
-      expect(find.text('The records were deleted, but 2 photo file(s) could not be removed.'), findsOneWidget);
+      expect(find.text('The records were deleted, but 2 file(s) could not be removed.'), findsOneWidget);
       expect(popped, 'wiped');
     });
   });

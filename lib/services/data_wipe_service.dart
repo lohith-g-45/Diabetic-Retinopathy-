@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../db/database_helper.dart';
+import '../db/encryption_service.dart';
 import '../utils/app_log.dart';
 import 'cache_sweeper.dart';
 import 'online_grading_service.dart';
@@ -34,7 +35,9 @@ class DataWipeService {
     Future<Directory> Function()? photosDirectory,
     CacheSweeper? sweeper,
     void Function()? resetInMemoryState,
-  })  : _photosDirectory = photosDirectory ?? _defaultPhotosDirectory,
+    Future<int> Function()? deleteOldDatabaseCopy,
+  })  : _deleteOldDatabaseCopy = deleteOldDatabaseCopy ?? (() => EncryptionService.instance.deleteOldCopyForWipe()),
+        _photosDirectory = photosDirectory ?? _defaultPhotosDirectory,
         _sweeper = sweeper ?? CacheSweeper.instance,
         _resetInMemoryState = resetInMemoryState ?? (() => OnlineGradingService.instance.resetAll());
 
@@ -45,6 +48,9 @@ class DataWipeService {
   final Future<Directory> Function() _photosDirectory;
   final CacheSweeper _sweeper;
   final void Function() _resetInMemoryState;
+
+  /// Deletes the kept copy of the old UNENCRYPTED database (if any); returns how many files stayed.
+  final Future<int> Function() _deleteOldDatabaseCopy;
 
   DatabaseHelper get _db => database ?? DatabaseHelper.instance;
 
@@ -81,9 +87,12 @@ class DataWipeService {
       AppLog.w('clear photo folder', error: e);
     }
 
+    // the old unencrypted database kept after encryption holds the same patient data
+    final oldCopyLeft = await _deleteOldDatabaseCopy();
+
     await _sweeper.sweep();
     _resetInMemoryState();
-    return WipeResult(photoFilesFailed: failed.length);
+    return WipeResult(photoFilesFailed: failed.length + oldCopyLeft);
   }
 
   /// True if the file is gone afterwards.
