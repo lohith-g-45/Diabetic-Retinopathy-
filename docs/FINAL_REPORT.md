@@ -13,13 +13,14 @@ read, written or created.
 | 1 | Patient consent (schema v3) | **done** | Run earlier on `feature/consent` (6 commits). [consent_notes.md](consent_notes.md) |
 | 2 | Privacy hardening | **done** | Picker-cache sweep, Delete-all-data, About screen, log redaction + audit test. [privacy_notes.md](privacy_notes.md) |
 | 3 | Consent v2 + de-identified sharing (schema v4) | **done** | Verified against a **local fake server** only; deployed server not tested. [sync_notes.md](sync_notes.md) |
-| 4 | Database encryption (SQLCipher) | **done, partly unverified** | Logic fully tested with a stand-in codec. **Real SQLCipher + real Keystore never exercised** - needs the phone test below. [encryption_notes.md](encryption_notes.md) |
+| 4 | Database encryption (SQLCipher) | **done, partly verified on a phone** | Logic fully tested with a stand-in codec. The release build on the phone shows "Database encryption: ON" (user-reported), so the real SQLCipher + Keystore ran on a fresh database. **Not yet exercised:** migrating an existing unencrypted database (the renamed app started empty), the key-loss screen, and `integration_test/encryption_device_test.dart`. [encryption_notes.md](encryption_notes.md) |
 | 5 | Robustness | **done** | Error handler, plain messages, Try again, permissions reduced to INTERNET + CAMERA, 3 real large-text overflows fixed. [robustness_notes.md](robustness_notes.md) |
 | 6 | Usability | **done** | Validation, search, ordering, labels, leave-prompt. [usability_notes.md](usability_notes.md) |
-| 7 | Release readiness | **done, unrun** | R8 + signing config; APK builds; **never installed or run**; real-keystore path never built. [release_notes.md](release_notes.md) |
+| 7 | Release readiness | **done, verified on a phone** | R8 + signing config. Release APK (91.4 MB) signed with the owner's own keystore (kept outside the repository) was installed and used on the phone; the listed checks passed (user-reported, section 10). [release_notes.md](release_notes.md) |
 | 8 | Repo hygiene, docs, CI | **done** | Photos untracked (history keeps them), analyzer clean, README/guide/architecture/changelog/CI. **CI has never run.** [repository_hygiene.md](repository_hygiene.md) |
-| 9 | Package rename | **needs user** | Deliberately not changed. [package_rename.md](package_rename.md) |
+| 9 | Package rename | **done** | Id is now `io.github.lohithg45.drscreening` (merged to `main`, `1c15c4b`); sign-in works under it (user-reported); release SHA-1 registered in Firebase. **Deferred:** restricting the Google Cloud API key. [package_rename.md](package_rename.md) |
 | 10 | Final regression and this report | **done** | Section 2 |
+| - | Persistent `/sync` storage (backend repo, `feature/persistent-storage`, merged `2fafb8a`) | **done, verified on Render + Neon** | Postgres on Neon; persistence survived a Render restart (measured, section 10). `D:\dr_backend\docs\persistent_storage.md` |
 
 Nothing was skipped for failing tests.
 
@@ -130,22 +131,22 @@ Nothing in the code wipes app data or uninstalls the app, except the user-trigge
 
 (44 commits before this report; the commit that adds this report is not listed in its own table.)
 
-Decisions taken without asking are in [DECISIONS.md](DECISIONS.md) (44 entries).
+Decisions taken without asking are in [DECISIONS.md](DECISIONS.md) (48 entries).
 
 ## 6. What YOU must do
 
 1. **Back up the phone's database before installing anything** (command in section 8). Do not run `adb uninstall`; do not run
    `flutter test integration_test/...` without `--no-uninstall`.
-2. **Run the phone verification checklist** (section 7). Items 1-3 matter most: nothing about the real SQLCipher codec, the release build or the
-   Keystore has been exercised.
-3. **Package rename** (Stage 9): follow [package_rename.md](package_rename.md). Firebase console first; then the API-key restriction (package + SHA-1, debug and release).
-4. **Create your own release keystore** and `android/key.properties` ([release_notes.md](release_notes.md) section 2). Never share the passwords. Remember an
-   APK signed with it cannot update the debug-signed app on the phone without losing the data.
-5. **Server persistence:** the Render free tier loses stored records on restart; attach a persistent database or disk before relying on shared results
-   ([sync_notes.md](sync_notes.md)). Also decide about rotating the API key, which can be extracted from any APK.
+2. **Run the rest of the phone verification checklist** (section 7). Section 10 lists which rows have been reported and which have not. Still
+   most valuable: migrating an existing unencrypted database and the key-loss screen (rows 1-2; the renamed app started empty).
+3. **Package rename** (Stage 9): **DONE** (2026-10-19/20), except the Google Cloud API-key restriction, which was deferred and is still open ([package_rename.md](package_rename.md) section 2).
+4. **Create your own release keystore** and `android/key.properties`: **DONE** (2026-10-19/20), outside the repository ([release_notes.md](release_notes.md) section 2).
+   Still yours: keep two offline copies of the keystore and its passwords; losing them means no future update is accepted as the same app.
+5. **Server persistence:** **DONE** (Postgres on Neon, verified on Render, section 10). Still yours: your own backups of that database
+   (`D:\dr_backend\docs\persistent_storage.md` section 5). The server API key can still be extracted from any APK (accepted for the prototype).
 6. **Ethics:** have your committee review the consent text ([consent_notes.md](consent_notes.md)) and the study before any real patient is used.
 7. **Repository:** keep it private. Decide what to do about the old photographs, the presentation file's author properties and the two early commits' e-mail
-   address ([repository_hygiene.md](repository_hygiene.md)). Then, when you are happy, review the branch and merge/push it yourself.
+   address ([repository_hygiene.md](repository_hygiene.md)). The software branch and the rename are merged and pushed to `main`.
 8. Push the branch to see the CI workflow run for the first time; it was written but never executed (it runs on Linux; tests were only run on Windows).
 
 ## 7. Phone verification checklist
@@ -198,6 +199,57 @@ A failed command leaves an empty file - check the sizes; whichever of the first 
 Stage 4's migration has run). `dr_screening_app.db` holds **unencrypted patient data**: keep the backup safe and delete it when you no longer need it.
 An encrypted backup cannot be opened without the key, which lives only in the phone's Keystore. (`run-as` only works on a debuggable build.)
 
-## 9. Unverified, in one list
-Real SQLCipher/Keystore behaviour; key-loss screen on a real phone; release APK at run time (R8); the real-keystore signing path; the no-permission
-gallery path on all Android versions (checked from plugin source); sharing against the deployed server; CI on Linux; clinical accuracy of anything.
+## 9. Still unverified (as of 2026-10-20)
+* **Encryption:** migration of an existing unencrypted database (the renamed app started empty), the key-loss "blocked" screen, and
+  `integration_test/encryption_device_test.dart` on the phone (not reported as run).
+* **Phone checklist rows not reported** (section 7): 6 (form validation), 7-8 (consent box, record / withdraw), 10 (gallery without permission), 11 (discard prompt),
+  12 (picker cache), 13 (search and ordering), 14 (warning banner), 16 (online card without consent), 19 (withdrawal removes unsent records), 20 (delete visit / patient),
+  21 (About), 22 (delete old unencrypted copy), 23 (delete all data), 24 (large text), 25 (permission list), 26 (speed and memory table), 27 (kill during save).
+  Rows 5, 15, 17 and 18 are reported only for the success path.
+* The no-permission gallery path on every Android version (checked from the plugin's source only).
+* CI on Linux (not reported); clinical accuracy of anything; accuracy on photographs from the real camera rig.
+* The Google Cloud API key for Firebase is **unrestricted** (deliberately deferred).
+* Consent text: not reviewed by an ethics committee.
+
+## 10. Final verified state (2026-10-19 / 20)
+Labels: **measured** = taken from server output (Render logs, `/sync/status`) or from a tool (`apksigner`); **user-reported** = observed on the phone by the
+user and reported to me; I did not see it myself and did not touch the phone.
+
+### Server (backend repo `D:\dr_backend`, `main` = `2fafb8a`)
+| Fact | Source |
+|---|---|
+| Hosted on Render (free plan) with the sync data in **Neon Postgres**, project region **Singapore** | configuration, as reported |
+| `/sync/status` shows `"storage": "postgres"` | measured |
+| `diagnosis` count **5**, **unchanged after a Render restart** (persistence verified) | measured |
+| Count **6** after the first sync from the renamed app, **7** after the release-build sync | measured |
+| `predict_mem` peak on Render **255.9 MB** (five samples, 238.2 to 255.9 MB; free-plan limit 512 MB) | measured (Render logs) |
+| Render free-tier cold start 30-50 s | user-reported |
+
+### Rename and signing
+| Fact | Source |
+|---|---|
+| Application id is now `io.github.lohithg45.drscreening` (merged to `main`, `1c15c4b`) | repository |
+| Sign-in works under the new id | user-reported |
+| The new id is a **separate app with an empty database**. The old `com.example.dr_screening_app` app and its data remain on the phone. Its data **cannot be moved**: the database key is bound to the old app's Keystore | by design; remaining on the phone is user-reported |
+| Release keystore created by the owner **outside the repository**, referenced only through the git-ignored `android/key.properties` (its contents were never read or printed here) | user-reported |
+| Release APK size **91.4 MB** | user-reported |
+| `apksigner` signer certificate SHA-1 `5c2bb81469682fb21d98c63762aedd96f4142c7a` | measured |
+| That release SHA-1 is registered in Firebase | user-reported |
+
+### Release build on the phone (rows of the section 7 checklist)
+| Checklist row | What was checked | Result | Source |
+|---|---|---|---|
+| 4 | Release APK installed and run. Note: because the id and the signing key both differ, this was a **separate new app, not an update** of the old one | worked | user-reported |
+| 5 | Sign-in (success path only) | worked | user-reported |
+| - | Settings shows "Server key: set in this build" | yes | user-reported |
+| 2 (partly) | Settings shows "Database encryption: ON" | yes | user-reported |
+| 17 | Offline screening in flight mode | worked | user-reported |
+| 15 | Online grading | worked | user-reported |
+| 18 | Sync; the server count went 6 to 7 | worked | user-reported + measured |
+| 3 (partly) | Survival of a force-stop restart (a phone reboot was not reported) | worked | user-reported |
+| - | The old app's data was still present | yes | user-reported |
+| 4 (R8 sanity) | Sign-in (Firebase), database (SQLCipher), on-device model (TensorFlow Lite), secure storage all ran in the shrunk release build | no breakage seen | user-reported |
+
+### Known limitations added or changed by this
+See [known_limitations.md](known_limitations.md): unrestricted Google Cloud API key; the extractable server key (accepted); the old app and its pre-encryption
+unencrypted copy remain on the phone until uninstalled; consent text not ethics-reviewed; real-rig accuracy unmeasured; photos not encrypted; Render cold start 30-50 s.

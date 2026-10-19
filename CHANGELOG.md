@@ -19,7 +19,12 @@ All notable changes to DR Screen. The app is a college project and has **no rele
 - **Release configuration**: R8 shrinking, signing from a git-ignored `key.properties` with a loud debug-key warning.
 - **Documentation**: README, user guide, architecture, topic notes, known limitations, package-rename guide, final report; CI workflow.
 
+### Verified on a phone (user-reported, 2026-10-19 / 20)
+- Release APK (91.4 MB) signed with the owner's own keystore (kept outside the repository) installed as a new app: sign-in, "Server key: set in this build",
+  "Database encryption: ON", offline screening in flight mode, online grading, sync and a force-stop restart all worked; the old app's data was still present.
+
 ### Changed
+- Sync storage on the server (separate backend repository) moved from an ephemeral SQLite file to Postgres on Neon; persistence confirmed across a Render restart (measured).
 - Application id renamed from `com.example.dr_screening_app` to `io.github.lohithg45.drscreening` (Firebase app, `google-services.json`, `firebase_options.dart`, `MainActivity` package, tests, docs). A phone with the old app gets a second, empty app.
 - Online upload copy no longer carries EXIF metadata.
 - Android permissions reduced to `INTERNET` and `CAMERA`.
