@@ -47,6 +47,16 @@ void main() {
     expect(out, isNot(contains('INSERT INTO')));
   });
 
+  test('file paths are replaced by a placeholder', () {
+    AppLog.debugModeOverride = true;
+    AppLog.w('delete photo file', error: "PathAccessException: Cannot delete file, path = 'C:\\data\\retina_images\\visit_1.jpg' (OS Error)");
+    final out = lines.join(' | ');
+    expect(out, contains('Cannot delete file'));
+    expect(out, contains('path = <path>'));
+    expect(out, isNot(contains('retina_images')));
+    expect(out, isNot(contains('visit_1')));
+  });
+
   test('a very long error message is cut short', () {
     AppLog.debugModeOverride = true;
     AppLog.w('op', error: 'x' * 1000);

@@ -43,6 +43,8 @@ class AppLog {
       final at = text.indexOf(marker);
       if (at >= 0) text = text.substring(0, at);
     }
+    // file paths are not logged either (dart:io puts them in its messages as `path = '...'`)
+    text = text.replaceAllMapped(RegExp("path = '[^']*'"), (_) => 'path = <path>');
     text = text.trim();
     if (text.length > 200) text = '${text.substring(0, 200)}...';
     return text.isEmpty ? error.runtimeType.toString() : text;
