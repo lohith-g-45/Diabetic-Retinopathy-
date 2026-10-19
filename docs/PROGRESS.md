@@ -11,7 +11,7 @@ Each stage is committed separately. Status values: **done**, **skipped** (with r
 | 4 | Encryption at rest (database file) | done | Feasible (built clean). Codec abstraction, Keystore key, copy-verify-rename migration, blocked screen, Settings status and delete-old-copy, wipe removes old copy. Tested with a STAND-IN; real SQLCipher untested until integration_test/encryption_device_test.dart is run on the phone. |
 | 5 | Robustness | done | Global error handler + friendly screens; DB error paths with Try again; login messages; permissions stripped (Photos request removed, verified from plugin source only); large-text fixes (3 real overflows); robustness_notes.md |
 | 6 | Usability | done | Search by name/phone, newest-first visits, clear eye labels, leave prompt, form validation/keyboards, terminology test. usability_notes.md |
-| 7 | Release readiness | pending | |
+| 7 | Release readiness | done | R8 shrink + keep rules, signing from key.properties with a loud (verified) debug-key fallback, ignore rules verified, release APK built (90.3 MB fat, ~33.5 MB arm64), release_notes.md with the keystore steps and the phone checklist. Release build never installed or run. |
 | 8 | Repo hygiene, docs, CI | pending | |
 | 9 | Package name | pending | needs user |
 | 10 | Final regression and report | pending | |

@@ -35,3 +35,7 @@ had to be made, the safest default was taken and is recorded here, newest at the
 | 28 | 6 | Search by digits | Digits are compared ignoring spaces, dashes, dots and brackets, only when the query has 3 or more digits | '1' must not match every number; short queries still match as plain text |
 | 29 | 6 | Terminology | 'on-device' for the phone's result, 'online' for the server's; 'offline' only for the connection state | As instructed; enforced by test/terminology_test.dart |
 | 30 | 6 | Leave-without-saving prompt | Asked when a photo is picked or notes are typed and not saved; never while saving; not after a successful save | Avoids losing a photo by accident without nagging after a save |
+| 31 | 7 | Which key signs a release build without key.properties? | The debug key, with a boxed WARNING on stderr (verified in a build)  | As instructed; this also keeps in-place updates of the debug-signed app on the phone possible (data kept) |
+| 32 | 7 | Where was the release build made? | In a throwaway copy of the project under D:\tmp, then deleted | A Gradle build inside the real project rewrites android/build/reports/problems/problems-report.html, which must not be changed |
+| 33 | 7 | Dart-level obfuscation (--obfuscate) | Not switched on; documented as an option | It makes crash traces unreadable unless symbols are kept; the log helper is already silent in release |
+| 34 | 7 | Build a release APK with a real keystore? | No: no keystore may be created; that path is documented and test-guarded but unbuilt | Rule: never create or commit a keystore |
