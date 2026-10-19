@@ -9,7 +9,7 @@ Each stage is committed separately. Status values: **done**, **skipped** (with r
 | 2 | Privacy hardening | done | Cache sweep (start, after save, leaving capture screen); delete files proven; Delete all data (typed word); About screen; log audit test. See privacy_notes.md |
 | 3 | Consent v2 and sync client | done | Consent text v2 (v1 kept, v1 consents valid for online grading only); DB v4 (sync_outbox, sync_pid); SyncService with backoff, whitelist, consent gating; Settings switch + status + Sync now; docs/sync_notes.md. Verified against a fake server only. |
 | 4 | Encryption at rest (database file) | done | Feasible (built clean). Codec abstraction, Keystore key, copy-verify-rename migration, blocked screen, Settings status and delete-old-copy, wipe removes old copy. Tested with a STAND-IN; real SQLCipher untested until integration_test/encryption_device_test.dart is run on the phone. |
-| 5 | Robustness | pending | |
+| 5 | Robustness | done | Global error handler + friendly screens; DB error paths with Try again; login messages; permissions stripped (Photos request removed, verified from plugin source only); large-text fixes (3 real overflows); robustness_notes.md |
 | 6 | Usability | pending | |
 | 7 | Release readiness | pending | |
 | 8 | Repo hygiene, docs, CI | pending | |
