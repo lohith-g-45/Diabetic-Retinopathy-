@@ -30,3 +30,8 @@ had to be made, the safest default was taken and is recorded here, newest at the
 | 23 | 5 | WRITE_EXTERNAL_STORAGE and READ_PHONE_STATE | Stripped with tools:node=remove | The merger report shows they are only IMPLIED by the old litert-gpu-api library (no target SDK); the app uses neither |
 | 24 | 5 | Dark mode | Light only; no dark theme is built; About says so | As decided by the owner; the banner's dark colours stay in the code but are not claimed |
 | 25 | 5 | Patient page layout for large text | Made the whole page one scrolling list (profile, consent, history) instead of fixed cards above a list | The large-text test showed a 588 px overflow at 150% on a 360x740 phone |
+| 26 | 6 | Patient age limits | 1 to 120, digits only | Simple and forgiving; a newborn cannot be entered, which is acceptable for a diabetic eye screening tool; easy to change in lib/utils/patient_validation.dart |
+| 27 | 6 | Phone validation | 7 to 15 digits, only digits + - ( ) . and spaces; stored as typed | Stops typing mistakes without rejecting unusual formatting; 15 is the international maximum |
+| 28 | 6 | Search by digits | Digits are compared ignoring spaces, dashes, dots and brackets, only when the query has 3 or more digits | '1' must not match every number; short queries still match as plain text |
+| 29 | 6 | Terminology | 'on-device' for the phone's result, 'online' for the server's; 'offline' only for the connection state | As instructed; enforced by test/terminology_test.dart |
+| 30 | 6 | Leave-without-saving prompt | Asked when a photo is picked or notes are typed and not saved; never while saving; not after a successful save | Avoids losing a photo by accident without nagging after a save |
