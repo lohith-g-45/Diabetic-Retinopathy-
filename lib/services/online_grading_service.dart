@@ -274,6 +274,15 @@ class OnlineGradingService implements OnlineGradingSettings, OnlineGradingStatus
 
   void _set(int imageId, OnlineGradingState state) => _notifier(imageId).value = state;
 
+  /// Forgets every in-memory per-image state (used after "Delete all data", so a
+  /// result shown for an old image cannot appear on a new one with the same id).
+  void resetAll() {
+    for (final notifier in _states.values) {
+      notifier.value = const OnlineGradingState.idle();
+    }
+    _states.clear();
+  }
+
   // ---- entry points ----
 
   /// Hook for "the offline result has just been saved". Does nothing unless

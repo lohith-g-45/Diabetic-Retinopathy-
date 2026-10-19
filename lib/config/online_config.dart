@@ -21,6 +21,11 @@ class OnlineConfig {
 
   static bool get isConfigured => apiKey.isNotEmpty;
 
+  /// The version of the server's model that this app was tested against (shown on the
+  /// About screen). The server reports its own `model_version` with every answer and
+  /// that value is what is stored with each result.
+  static const String expectedModelVersion = 'v1-qwk0.80';
+
   /// Total time allowed for one grading request (connect + upload + the
   /// server possibly waking from sleep + response). The free server can take
   /// about a minute to wake, and a large upload 8-25 s on top.

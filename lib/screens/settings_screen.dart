@@ -1,14 +1,20 @@
 import 'package:flutter/material.dart';
 
 import '../config/online_config.dart';
+import '../services/data_wipe_service.dart';
 import '../services/online_grading_service.dart';
+import '../utils/app_log.dart';
+import 'about_screen.dart';
 
 /// App settings. Currently one section: online detailed grading.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, this.settings});
+  const SettingsScreen({super.key, this.settings, this.dataWipe});
 
   /// Defaults to [OnlineGradingService.instance]; injectable for tests.
   final OnlineGradingSettings? settings;
+
+  /// Defaults to [DataWipeService.instance]; injectable for tests.
+  final DataWipeService? dataWipe;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -20,6 +26,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _loading = true;
   bool _enabled = false;
   bool _busy = false;
+  bool _wiping = false;
 
   @override
   void initState() {
@@ -101,6 +108,64 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  /// Two steps: a warning, then the user must type [kWipeConfirmationWord].
+  Future<void> _deleteAllData() async {
+    final understood = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const Key('wipe-warning'),
+        icon: Icon(Icons.delete_forever_outlined, color: Theme.of(dialogContext).colorScheme.error, size: 36),
+        title: const Text('Delete all data on this phone?'),
+        content: const Text(
+          'This permanently deletes every patient, visit, photograph and result stored by this app on '
+          'this phone, and all settings. It cannot be undone and the data cannot be recovered. '
+          'You stay signed in.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('wipe-warning-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('wipe-warning-continue'),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Continue'),
+          ),
+        ],
+      ),
+    );
+    if (understood != true || !mounted) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => const _TypeToConfirmDialog(),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _wiping = true);
+    String message;
+    var wiped = false;
+    try {
+      final result = await (widget.dataWipe ?? DataWipeService.instance).wipeAll();
+      wiped = true;
+      message = result.complete
+          ? 'All data on this phone was deleted.'
+          : 'The records were deleted, but ${result.photoFilesFailed} photo file(s) could not be removed.';
+    } catch (e, st) {
+      AppLog.w('delete all data', error: e, stack: st);
+      message = 'Could not delete the data. Nothing was changed. Please try again.';
+    }
+    if (!mounted) return;
+    setState(() => _wiping = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    if (wiped) Navigator.of(context).pop('wiped'); // the patient list reloads
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -139,8 +204,79 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
                   child: Text('Server: ${OnlineConfig.baseUrl}', style: muted),
                 ),
+                const Divider(height: 32),
+                ListTile(
+                  key: const Key('about-tile'),
+                  leading: const Icon(Icons.info_outline),
+                  title: const Text('About and disclaimer'),
+                  subtitle: const Text('What this app is and is not, models, what has been measured'),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AboutScreen())),
+                ),
+                ListTile(
+                  key: const Key('wipe-tile'),
+                  leading: Icon(Icons.delete_forever_outlined, color: theme.colorScheme.error),
+                  title: Text('Delete all data on this phone', style: TextStyle(color: theme.colorScheme.error)),
+                  subtitle: const Text('Patients, visits, photographs, results and settings. Cannot be undone.'),
+                  trailing: _wiping ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : null,
+                  enabled: !_wiping,
+                  onTap: _deleteAllData,
+                ),
               ],
             ),
+    );
+  }
+}
+
+/// Second confirmation: the button only works once the exact word has been typed.
+class _TypeToConfirmDialog extends StatefulWidget {
+  const _TypeToConfirmDialog();
+
+  @override
+  State<_TypeToConfirmDialog> createState() => _TypeToConfirmDialogState();
+}
+
+class _TypeToConfirmDialogState extends State<_TypeToConfirmDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  bool get _matches => _controller.text.trim() == kWipeConfirmationWord;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      key: const Key('wipe-confirm'),
+      title: const Text('Type $kWipeConfirmationWord to confirm'),
+      content: TextField(
+        key: const Key('wipe-confirm-field'),
+        controller: _controller,
+        autofocus: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        textCapitalization: TextCapitalization.characters,
+        decoration: const InputDecoration(labelText: 'Type the word $kWipeConfirmationWord'),
+        onChanged: (_) => setState(() {}),
+      ),
+      actions: [
+        TextButton(
+          key: const Key('wipe-confirm-cancel'),
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('wipe-confirm-delete'),
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(context).colorScheme.error,
+            foregroundColor: Theme.of(context).colorScheme.onError,
+          ),
+          onPressed: _matches ? () => Navigator.of(context).pop(true) : null,
+          child: const Text('Delete everything'),
+        ),
+      ],
     );
   }
 }

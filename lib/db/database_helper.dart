@@ -411,6 +411,45 @@ class DatabaseHelper {
     );
   }
 
+  // ---- Whole-database operations ----
+
+  /// Every stored photo path (used by "Delete all data" before the rows go).
+  Future<List<String>> allImagePaths() async {
+    final db = await database;
+    final rows = await db.query('images', columns: ['local_file_path']);
+    return [for (final r in rows) r['local_file_path'] as String];
+  }
+
+  /// Deletes EVERY row of EVERY table the app owns (patients, visits, images,
+  /// diagnoses, settings and any table added later, such as the sync outbox), in one
+  /// transaction: either everything is gone or nothing changed. The schema, the id
+  /// counters and the connection stay. Afterwards the file is compacted so deleted
+  /// rows do not linger in free pages (best effort, not a forensic guarantee).
+  Future<void> wipeAllData() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final tableRows = await txn.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'android_%'",
+      );
+      final tables = [for (final r in tableRows) r['name'] as String];
+      // children before parents (foreign keys are on), then everything else
+      const childrenFirst = ['diagnoses', 'images', 'visits', 'patients'];
+      final ordered = [
+        ...childrenFirst.where(tables.contains),
+        ...tables.where((t) => !childrenFirst.contains(t)),
+      ];
+      for (final table in ordered) {
+        await txn.delete('"$table"');
+      }
+    });
+    try {
+      await db.execute('VACUUM');
+    } catch (_) {
+      // compaction is best effort; the rows are already deleted
+    }
+  }
+
   // ---- Settings ----
 
   Future<String?> getSetting(String key) async {

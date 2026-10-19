@@ -98,9 +98,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
           IconButton(
             icon: const Icon(Icons.settings_outlined),
             tooltip: 'Settings',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-            ),
+            onPressed: () async {
+              final result = await Navigator.of(context).push<String>(
+                MaterialPageRoute<String>(builder: (_) => const SettingsScreen()),
+              );
+              if (result == 'wiped') _loadPatients(); // everything was deleted in Settings
+            },
           ),
           IconButton(
             icon: const Icon(Icons.logout),
