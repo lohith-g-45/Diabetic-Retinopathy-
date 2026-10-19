@@ -317,6 +317,26 @@ class DatabaseHelper {
     return maps.map((map) => Patient.fromMap(map)).toList();
   }
 
+  /// Patients whose name OR phone number contains [query] (case-insensitive for plain letters). Phone numbers
+  /// are also matched ignoring spaces, dashes, dots and brackets, so "98765 43210" finds "+91-98765-43210".
+  /// An empty query returns everybody. `%` and `_` typed by the user are matched literally.
+  Future<List<Patient>> searchPatients(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return getAllPatients();
+    final db = await database;
+    String escape(String s) => s.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
+    final like = '%${escape(q)}%';
+    final digits = q.replaceAll(RegExp(r'[^0-9]'), '');
+    final where = StringBuffer(r"name LIKE ? ESCAPE '\' OR phone LIKE ? ESCAPE '\'");
+    final args = <Object>[like, like];
+    if (digits.length >= 3) {
+      where.write(r" OR replace(replace(replace(replace(replace(phone, ' ', ''), '-', ''), '(', ''), ')', ''), '.', '') LIKE ? ESCAPE '\'");
+      args.add('%$digits%');
+    }
+    final maps = await db.query('patients', where: where.toString(), whereArgs: args, orderBy: 'id');
+    return maps.map((map) => Patient.fromMap(map)).toList();
+  }
+
   Future<List<Patient>> searchPatientsByName(String query) async {
     final db = await database;
     final maps = await db.query(
@@ -335,13 +355,15 @@ class DatabaseHelper {
     return db.insert('visits', visit.toMap()..remove('id'));
   }
 
-  Future<List<Visit>> getVisitsForPatient(int patientId) async {
+  /// A patient's visits. [newestFirst] sorts by visit date (then by id) descending, as the patient screen shows
+  /// them; the default is oldest first (by id).
+  Future<List<Visit>> getVisitsForPatient(int patientId, {bool newestFirst = false}) async {
     final db = await database;
     final maps = await db.query(
       'visits',
       where: 'patient_id = ?',
       whereArgs: [patientId],
-      orderBy: 'id',
+      orderBy: newestFirst ? 'visit_date DESC, id DESC' : 'id',
     );
     return maps.map((map) => Visit.fromMap(map)).toList();
   }

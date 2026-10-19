@@ -11,6 +11,7 @@ import '../services/consent_gate.dart';
 import '../services/consent_service.dart';
 import '../utils/app_log.dart';
 import '../utils/date_format.dart';
+import '../utils/eye_label.dart';
 import '../widgets/error_retry_view.dart';
 import 'add_patient_screen.dart';
 import 'consent_screen.dart';
@@ -45,7 +46,7 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
   }
 
   void _loadVisits() {
-    _visitsFuture = DatabaseHelper.instance.getVisitsForPatient(_patient.id!);
+    _visitsFuture = DatabaseHelper.instance.getVisitsForPatient(_patient.id!, newestFirst: true);
   }
 
   Future<void> _editPatient() async {
@@ -388,7 +389,7 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
                                     ),
                                   ),
                             title: Text(
-                              '${formatDisplayDate(visit.visitDate)} — Eye: ${visit.eyeSide}',
+                              '${formatDisplayDate(visit.visitDate)} — Eye: ${eyeLabel(visit.eyeSide)}',
                             ),
                             subtitle: subtitleLines.isEmpty ? null : Text(subtitleLines.join('\n')),
                             trailing: diagnosis == null

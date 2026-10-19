@@ -28,6 +28,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _isLoading = true;
   bool _loadFailed = false;
   String _query = '';
+  int _loadSerial = 0; // only the newest request may change the screen (typing fast must not show old results)
 
   @override
   void initState() {
@@ -36,25 +37,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _loadPatients() async {
+    final serial = ++_loadSerial;
     setState(() {
       _isLoading = true;
       _loadFailed = false;
     });
     final List<Patient> patients;
     try {
-      patients = _query.isEmpty
-          ? await DatabaseHelper.instance.getAllPatients()
-          : await DatabaseHelper.instance.searchPatientsByName(_query);
+      patients = await DatabaseHelper.instance.searchPatients(_query);
     } catch (e, st) {
       AppLog.w('load patient list', error: e, stack: st);
-      if (!mounted) return;
+      if (!mounted || serial != _loadSerial) return;
       setState(() {
         _isLoading = false;
         _loadFailed = true;
       });
       return;
     }
-    if (!mounted) return;
+    if (!mounted || serial != _loadSerial) return;
     setState(() {
       _patients = patients;
       _isLoading = false;
@@ -148,7 +148,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: TextField(
               decoration: InputDecoration(
-                hintText: 'Search patients by name',
+                hintText: 'Search by name or phone number',
                 prefixIcon: const Icon(Icons.search),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(30),
@@ -166,7 +166,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     : _patients.isEmpty
                     ? Center(
                         child: Text(
-                          _query.isEmpty ? 'No patients yet. Tap + to add one.' : 'No patients match your search.',
+                          _query.trim().isEmpty ? 'No patients yet. Tap + to add one.' : 'No patients match your search.',
                           key: const Key('empty-patients'),
                           textAlign: TextAlign.center,
                         ),
