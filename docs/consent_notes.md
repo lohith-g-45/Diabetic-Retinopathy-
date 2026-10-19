@@ -1,7 +1,7 @@
 # Patient consent - notes
 
 > **This is NOT legal advice.** The consent wording (`lib/consent/consent_text.dart`,
-> version `v1`) was written by the developers, in plain language, to match what the
+> version `v2`; the earlier v1 wording is kept in the same file) was written by the developers, in plain language, to match what the
 > app really does. It has **not** been reviewed by a lawyer, a data-protection
 > officer or an ethics committee. **The institution's ethics committee must review
 > and approve the wording, and the way consent is taken, before the app is used
@@ -32,7 +32,7 @@
 |---|---|
 | `consent_given` | `1` = consent currently given, `0` otherwise. `NOT NULL DEFAULT 0` |
 | `consent_at` | when consent was last recorded (ISO-8601) |
-| `consent_version` | which text was shown (`v1`) |
+| `consent_version` | which text was shown (`v1` or `v2`; new consents are `v2`) |
 | `consent_recorded_by` | uid of the signed-in doctor |
 | `consent_withdrawn_at` | when consent was withdrawn; cleared when consent is recorded again |
 
@@ -46,7 +46,7 @@ inconsistent row is read as "withdrawn", the safe way round.
 | Taking a photo, on-device analysis, saving the visit | **No** - nothing leaves the phone |
 | "Analyse again" (on-device) | **No** |
 | Online detailed grading (photo sent to the server) | **Yes** |
-| Sync of records to the server (not built yet) | **Yes** - the rule `consentAllows(ConsentPurpose.sync, ...)` already exists in `lib/services/consent_gate.dart`; the future sync code must call it |
+| Sharing de-identified results with the study server | **Yes, and only with consent text v2 or later** (`consentAllows(ConsentPurpose.sync, ...)`); see `sync_notes.md` |
 
 The gate is in the **service layer**, not only in the screens: `OnlineGradingService`
 looks up image -> visit -> patient -> consent itself (`lib/services/online_grading_service.dart`).
@@ -91,7 +91,7 @@ network address, as any web server can.
   a second withdrawal replaces the first. There is no consent history table.
 * **No consent step for minors or for patients who cannot consent** (guardian / representative).
 * **English only.** No translations, no read-aloud, no accessibility review of the wording.
-* **Sync is not built**, so the sync consent rule is only prepared, not exercised.
+* **Sharing has only been exercised against a local fake server**, never the real one (see `sync_notes.md`).
 * **What the server does with a photo is outside this app.** The consent text says the photo is
   sent "to a server" and a grade comes back; it makes no promise about retention on the server,
   and this document cannot either. The ethics committee should ask the server operator.
@@ -128,3 +128,14 @@ network address, as any web server can.
   the new-patient flow (unticked by default, blocked until ticked, save without consent, missing uid),
   the Patient screen (record, withdraw with confirmation, re-consent, edit keeps consent) and the
   blocked online card on the real visit screen.
+
+## Consent text versions
+* **v1** - on-device screening, online detailed grading, withdrawal. Kept verbatim in
+  `kConsentParagraphsV1` (not displayed).
+* **v2** (current, used for every new consent) - v1 plus (a) *"The server does not keep your photograph."*
+  (only added after reading the server code, `docs/sync_notes.md`; the deployed service was not inspected) and (b) one
+  sentence saying that if the doctor turns on "share de-identified results" a copy of the result without name, phone
+  number or photograph, with the age as a range and only the month of the visit, is sent to a study server.
+* **v1 consents stay valid for online grading.** They do **not** cover sharing: a patient needs consent recorded under
+  v2 or later (`consentAllows(ConsentPurpose.sync, status, consentVersion: ...)`). The Patient screen says so and
+  offers "Record consent again" for such patients. Nothing is converted automatically.
