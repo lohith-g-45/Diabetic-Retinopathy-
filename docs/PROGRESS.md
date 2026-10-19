@@ -14,4 +14,4 @@ Each stage is committed separately. Status values: **done**, **skipped** (with r
 | 7 | Release readiness | done | R8 shrink + keep rules, signing from key.properties with a loud (verified) debug-key fallback, ignore rules verified, release APK built (90.3 MB fat, ~33.5 MB arm64), release_notes.md with the keystore steps and the phone checklist. Release build never installed or run. |
 | 8 | Repo hygiene, docs, CI | done | 33 sample photos untracked + ignored (history keeps them: documented), avoid_print fixed (analyze: no issues), README rewritten, user_guide, architecture, repository_hygiene, CHANGELOG, CI workflow. CI never run. |
 | 9 | Package name | needs user | Not changed. docs/package_rename.md lists every file, Firebase and API-key steps, and the phone consequence. |
-| 10 | Final regression and report | pending | |
+| 10 | Final regression and report | done | Default tests 620, golden 108, analyze clean, release APK built in a throwaway copy (90.3 MB, debug-signed, not run), secret scan clean except Firebase client key, known_limitations.md and FINAL_REPORT.md written. |
