@@ -2,10 +2,15 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
+import '../utils/app_log.dart';
 import 'dashboard_screen.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.signIn, this.signUp});
+
+  /// Default to the Firebase calls; injectable for tests.
+  final Future<void> Function(String email, String password)? signIn;
+  final Future<void> Function(String email, String password)? signUp;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -40,25 +45,30 @@ class _LoginScreenState extends State<LoginScreen> {
 
     try {
       if (_isSignUpMode) {
-        await AuthService.instance.signUp(email, password);
+        await (widget.signUp ?? AuthService.instance.signUp)(email, password);
       } else {
-        await AuthService.instance.signIn(email, password);
+        await (widget.signIn ?? AuthService.instance.signIn)(email, password);
       }
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const DashboardScreen()),
         (route) => false,
       );
-    } on FirebaseAuthException catch (e) {
-      setState(() => _errorMessage = _messageFor(e.code));
-    } catch (e) {
+    } on FirebaseAuthException catch (e, st) {
+      AppLog.w('sign in', error: e, stack: st);
+      if (!mounted) return;
+      setState(() => _errorMessage = messageForAuthCode(e.code));
+    } catch (e, st) {
+      AppLog.w('sign in (unexpected)', error: e, stack: st);
+      if (!mounted) return;
       setState(() => _errorMessage = 'Something went wrong. Please try again.');
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
-  String _messageFor(String code) {
+  /// Plain-language text for a Firebase sign-in error code. The code itself is never shown.
+  static String messageForAuthCode(String code) {
     switch (code) {
       case 'invalid-email':
         return 'That email address looks invalid.';
@@ -73,8 +83,12 @@ class _LoginScreenState extends State<LoginScreen> {
         return 'An account already exists with that email.';
       case 'weak-password':
         return 'Password must be at least 6 characters.';
+      case 'network-request-failed':
+        return 'Could not reach the sign-in service. Check the internet connection and try again.';
+      case 'too-many-requests':
+        return 'Too many attempts. Please wait a few minutes and try again.';
       default:
-        return 'Authentication failed ($code). Please try again.';
+        return 'Could not sign in. Please try again.';
     }
   }
 
