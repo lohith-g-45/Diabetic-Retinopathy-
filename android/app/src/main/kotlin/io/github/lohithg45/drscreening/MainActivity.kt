@@ -1,4 +1,4 @@
-package com.example.dr_screening_app
+package io.github.lohithg45.drscreening
 
 import io.flutter.embedding.android.FlutterActivity
 

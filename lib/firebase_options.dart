@@ -54,7 +54,7 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyDZcIYK5aya78lPfMstv9pUk_0MVKltKdw',
-    appId: '1:274723855791:android:42da8de65c64fcdb39635a',
+    appId: '1:274723855791:android:e3e3f60ada00670539635a',
     messagingSenderId: '274723855791',
     projectId: 'dr-screening-app-5f721',
     storageBucket: 'dr-screening-app-5f721.firebasestorage.app',
