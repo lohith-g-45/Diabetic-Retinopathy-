@@ -36,7 +36,10 @@ class AboutScreen extends StatelessWidget {
 
   static const String dataNote =
       'Patient records and photographs are stored on this phone. A photograph is only sent to a server when the '
-      'doctor has switched on online detailed grading in Settings and the patient has given consent.';
+      'doctor has switched on online detailed grading in Settings and the patient has given consent. '
+      'If the doctor also switches on "Share de-identified results", a copy of each result of a patient who '
+      'agreed to it is sent to a study server: no name, phone number or photograph, the age as a range and '
+      'only the month of the visit.';
 
   @override
   Widget build(BuildContext context) {

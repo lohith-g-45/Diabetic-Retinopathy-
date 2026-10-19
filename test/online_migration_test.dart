@@ -147,7 +147,7 @@ void main() {
 
     expect(beforeVersion, 1);
     expect(afterVersion, DatabaseHelper.schemaVersion);
-    expect(afterVersion, 3);
+    expect(afterVersion, 4);
 
     // every existing row kept, with identical old values
     for (final t in ['patients', 'visits', 'images', 'diagnoses']) {
@@ -229,7 +229,7 @@ void main() {
     expect(await tableInfo(fresh, 'diagnoses'), upgradedDiag);
     expect(await tableInfo(fresh, 'patients'), upgradedPatients);
     expect(await tableInfo(fresh, 'app_settings'), upgradedSettings);
-    expect((await fresh.rawQuery('PRAGMA user_version')).first.values.first, 3);
+    expect((await fresh.rawQuery('PRAGMA user_version')).first.values.first, 4);
   });
 
   test('Diagnosis tolerates a damaged class_probabilities value', () {

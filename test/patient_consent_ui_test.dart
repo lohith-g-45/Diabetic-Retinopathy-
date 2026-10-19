@@ -141,7 +141,7 @@ void main() {
     await recordThroughUi(tester);
 
     expect(find.text('Consent recorded'), findsOneWidget);
-    expect(statusText(tester), 'Given on 18 Oct 2026 (consent text v1)');
+    expect(statusText(tester), 'Given on 18 Oct 2026 (consent text $kConsentVersion)');
     expect(withdrawButton, findsOneWidget);
     expect(recordButton, findsNothing);
     final p = await stored(tester);
@@ -237,7 +237,7 @@ void main() {
     now = DateTime(2026, 11, 2, 15, 45);
     await recordThroughUi(tester);
 
-    expect(statusText(tester), 'Given on 2 Nov 2026 (consent text v1)');
+    expect(statusText(tester), 'Given on 2 Nov 2026 (consent text $kConsentVersion)');
     final p = await stored(tester);
     expect(p.consentAt, now.toIso8601String());
     expect(p.consentWithdrawnAt, isNull);

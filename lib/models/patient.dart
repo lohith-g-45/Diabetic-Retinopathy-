@@ -40,6 +40,12 @@ class Patient {
 
   ConsentStatus get consentStatus => consentStatusFrom(given: consentGiven, withdrawnAt: consentWithdrawnAt);
 
+  /// Whether this patient's consent covers sharing de-identified results: given, not
+  /// withdrawn, and recorded under consent text v2 or later. (v1 consents are valid for
+  /// online grading only.)
+  bool get consentAllowsSharing =>
+      consentAllows(ConsentPurpose.sync, consentStatus, consentVersion: consentVersion);
+
   /// Every column, for inserting a new patient.
   Map<String, dynamic> toMap() {
     return {

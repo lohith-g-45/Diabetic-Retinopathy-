@@ -98,7 +98,7 @@ void main() {
         for (final t in _tables) t: await db.query(t, orderBy: t == 'app_settings' ? 'key' : 'id'),
       };
 
-  test('a version-2 database is upgraded to version 3: every old row is intact, all old patients consent_given = 0',
+  test('a version-2 database is upgraded (through v3, to the current version): every old row is intact, all old patients consent_given = 0',
       () async {
     // ---- build a REAL version-2 database with sample rows in every table ----
     final old = await databaseFactoryFfi.openDatabase(
@@ -151,7 +151,7 @@ void main() {
     }
     await old.close();
 
-    // ---- open the SAME file through the app's DatabaseHelper (v3) ----
+    // ---- open the SAME file through the app's DatabaseHelper (current version) ----
     DatabaseHelper.testDbPath = v2Path;
     final db = await DatabaseHelper.instance.database;
     final afterVersion = (await db.rawQuery('PRAGMA user_version')).first.values.first;
@@ -171,7 +171,7 @@ void main() {
     }
 
     expect(beforeVersion, 2);
-    expect(afterVersion, 3);
+    expect(afterVersion, 4);
     expect(afterVersion, DatabaseHelper.schemaVersion);
 
     // EVERY old row, in EVERY table, has the same row count and identical old values
@@ -200,6 +200,7 @@ void main() {
       'consent_version',
       'consent_recorded_by',
       'consent_withdrawn_at',
+      'sync_pid', // added by the v3 -> v4 step (see sync_migration_test.dart)
     ]);
     // the other tables did not change shape at all
     expect(await columns(db, 'visits'), isNotEmpty);
@@ -235,11 +236,11 @@ void main() {
     await old.close();
     DatabaseHelper.testDbPath = v2Path;
     final db = await DatabaseHelper.instance.database;
-    expect((await db.rawQuery('PRAGMA user_version')).first.values.first, 3);
+    expect((await db.rawQuery('PRAGMA user_version')).first.values.first, 4);
     expect(await db.query('patients'), isEmpty);
   });
 
-  test('a fresh install (onCreate) creates version 3 directly, with the same patients table as an upgrade', () async {
+  test('a fresh install (onCreate) creates the current version directly, with the same patients table as an upgrade', () async {
     // upgraded patients table
     final old = await databaseFactoryFfi.openDatabase(
       v2Path,
@@ -268,7 +269,7 @@ void main() {
     // ignore: avoid_print
     print('patients columns: $freshCols');
 
-    expect((await fresh.rawQuery('PRAGMA user_version')).first.values.first, 3);
+    expect((await fresh.rawQuery('PRAGMA user_version')).first.values.first, 4);
     expect(freshCols, upgradedCols, reason: 'a new install and an upgrade must end up identical');
 
     final byName = {for (final c in freshCols) c['name']: c};
