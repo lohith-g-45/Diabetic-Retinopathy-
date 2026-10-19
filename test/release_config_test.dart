@@ -14,7 +14,7 @@ void main() {
       for (final key in ['storeFile', 'storePassword', 'keyAlias', 'keyPassword']) {
         expect(gradle, contains('"$key"'), reason: key);
       }
-      // a literal password in the script would look like: storePassword = "something"
+      // a password written into the script would be assigned a quoted text; reading it from the file is not
       expect(RegExp(r'(storePassword|keyPassword)\s*=\s*"[^"]').hasMatch(gradle), isFalse);
       expect(gradle, contains('keystoreProperties.getProperty("storePassword")'));
     });
