@@ -57,6 +57,9 @@ dependencies:
 
   # Online detailed grading: pure-Dart HTTP client (no native code)
   http: ^1.6.0
+  sqflite_sqlcipher: ^3.4.1
+  flutter_secure_storage: ^11.2.0
+  crypto: ^3.0.7
 
 dev_dependencies:
   flutter_test:
