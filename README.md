@@ -1,250 +1,146 @@
 # DR Screen
 
-DR Screen is an Android Flutter application for recording diabetic-retinopathy screening visits and running an on-device retinal-image classification model. A clinician can create patient records, capture or select a fundus image, save visit details, and review the model's screening result and confidence later.
+An offline-first Android app (Flutter) that helps a doctor screen patients for **diabetic retinopathy (DR)**: keep
+patient and visit records, take or pick a retina photograph, and get a result from a model that runs **on the phone**.
+When a network is available the app can *optionally* ask a server for a more detailed 5-grade result.
 
-The application is intended as a screening aid. Its own UI states that predictions are estimates and not clinical diagnoses.
+> ## Not a medical device. Not clinically validated.
+> DR Screen is a **college project**. It is **not** a medical device, has **not** been clinically validated, and has
+> **not** been approved by any regulator or ethics committee. Its results are *screening estimates* that can be wrong.
+> They must never replace an examination by a qualified clinician, and no treatment decision may be based on them.
+> Use it only with test images, or with real patients only after your institution's ethics committee has approved it.
+> See [docs/known_limitations.md](docs/known_limitations.md).
 
-## Problem Statement
+## The two tiers
 
-Manual screening workflows often separate patient records, visit notes, images, and screening results. That makes it harder to keep a patient's history together and can add friction to reviewing previous visits. DR Screen provides one local workflow for associating those records and running an included model without sending the image to a project-owned backend.
+| | Tier 1 - on the phone (always) | Tier 2 - online (optional, off by default) |
+|---|---|---|
+| Needs network | No | Yes |
+| Result | `No DR` or `Referable DR` + confidence | 5 grades: No DR, Mild, Moderate, Severe, Proliferative (probabilities) |
+| Model | `assets/models/dr_model.tflite` (TensorFlow Lite) | FastAPI server (separate project) |
+| Photo leaves the phone | Never | Yes - a reduced JPEG copy, only with the patient's recorded consent |
+| Switch | none | Settings -> *Online detailed grading* |
 
-## Solution
+Everything works with **zero network**. Online features only add information; they never replace or delay the
+on-device result, and a failure online never loses a visit.
 
-The app authenticates a user with Firebase Authentication, stores patient and visit records in a local SQLite database, and copies selected images into application storage. When a visit is saved, the image is preprocessed and passed to the bundled TensorFlow Lite interpreter. The result is stored with the image and displayed in the patient's visit history.
+A warning banner is shown when the two tiers disagree or a result is low-confidence. The thresholds behind it are
+**unvalidated heuristics** (see `lib/services/uncertainty_check.dart`).
 
-## Key Features
+A second, separate option, *Share de-identified results with the study server*, can send anonymised result records
+(no name, no phone, no photo; age in 5-year bands) after the patient has consented to the current consent text. It is off by
+default. Details: [docs/sync_notes.md](docs/sync_notes.md).
 
-- Email/password account creation and sign-in through Firebase Authentication.
-- Patient creation, editing, deletion, and search by name.
-- Patient fields for name, age, gender, phone number, and creation time.
-- Visit records with date, eye side, optional notes, image source, and local image path.
-- Retina image capture with the camera or selection from the gallery.
-- On-device binary classification with `No DR` and `Referable DR` labels.
-- Confidence display for the predicted label and stored model version.
-- Patient and visit history review, including the original image and diagnosis.
-- Explicit deletion of linked visits, images, diagnoses, and best-effort local image cleanup.
+## Architecture in one picture
 
-## Key Technical Highlights
-
-- The model is bundled as `assets/models/dr_model.tflite`; inference does not require a project API server.
-- Image preprocessing includes black-border cropping, resize to `224 x 224`, CLAHE-style lightness enhancement, and `0-1` normalization.
-- The SQLite layer enables foreign keys and uses transactions when deleting a patient and its related records.
-- Analysis failure does not discard a saved visit or image; the app reports the failure and keeps the captured record.
-
-## Technology Stack
-
-| Area | Technologies |
-| --- | --- |
-| Application | Flutter, Dart |
-| Authentication | Firebase Core, Firebase Authentication |
-| Local database | SQLite through `sqflite` and `path` |
-| Machine learning | TensorFlow Lite through `tflite_flutter` |
-| Image processing | Dart `image` package |
-| Image input and storage | `image_picker`, `permission_handler`, `path_provider` |
-| Formatting and UI | Material Flutter widgets, `intl` |
-| Testing | `flutter_test`, `sqflite_common_ffi`, Flutter integration tests |
-
-## System Architecture
-
-```mermaid
-flowchart TD
-	User[Clinician] --> UI[Flutter Android UI]
-	UI --> Auth[Firebase Authentication]
-	UI --> LocalDB[(SQLite database)]
-	UI --> Files[Application documents / retina_images]
-	UI --> Picker[Camera or gallery]
-	Picker --> Files
-	Files --> Preprocess[Crop, resize, CLAHE, normalize]
-	Preprocess --> TFLite[Bundled TensorFlow Lite model]
-	TFLite --> Result[No DR or Referable DR + confidence]
-	Result --> LocalDB
-	LocalDB --> UI
+```
+ Doctor
+   |
+ Flutter UI (lib/screens)  --  Firebase Auth (sign-in only)
+   |
+ Services (lib/services)
+   |-- visit_save_service ------> DrInferenceService (TFLite, on device)
+   |-- online_grading_service --> consent gate --> HTTPS --> grading server (optional)
+   |-- sync_service ------------> consent gate --> outbox --> HTTPS --> study server (optional)
+   |
+ Database layer (lib/db)  --  SQLite, encrypted with SQLCipher when the phone's Keystore allows
+   |
+ Photos: app-private folder on the phone (not encrypted)
 ```
 
-Firebase is used for authentication only in the implemented code. Patient data, visit data, images, and diagnoses are stored locally on the device.
+More detail: [docs/architecture.md](docs/architecture.md).
 
-## Project Workflow
+## Running it
 
-1. The app initializes Firebase and opens the splash/authentication flow.
-2. The user signs up or signs in with email and password.
-3. The dashboard loads patients from SQLite and supports name search.
-4. The user creates or opens a patient record and starts a new visit.
-5. A retinal image is captured with the camera or selected from the gallery. The app requests the relevant permission first.
-6. The visit and copied image are saved locally.
-7. The inference service crops the image border, resizes it to `224 x 224`, applies contrast enhancement, normalizes the pixels, and runs the TFLite model.
-8. The prediction, confidence, and model version are saved in SQLite and shown to the user.
-9. The patient profile and visit detail screens provide access to the image, notes, source, and saved result.
+Requirements: Flutter 3.44 / Dart 3.12, Android SDK, an Android phone or emulator.
 
-## Repository Structure
-
-```text
-dr_screening_app/
-├── assets/
-│   ├── icon/                 # Application icon assets
-│   └── models/dr_model.tflite # Bundled TensorFlow Lite model
-├── integration_test/
-│   └── model_verification_test.dart
-├── lib/
-│   ├── db/database_helper.dart
-│   ├── models/               # Patient, visit, image, and diagnosis models
-│   ├── screens/              # Authentication, patient, visit, and image flows
-│   ├── services/             # Firebase auth and TFLite inference
-│   ├── theme/                # Material theme
-│   ├── utils/                # Date formatting helpers
-│   ├── firebase_options.dart
-│   └── main.dart
-├── test/
-│   ├── db_test.dart
-│   └── widget_test.dart
-├── android/                  # Android application and Firebase configuration
-├── pubspec.yaml              # Dependencies, assets, and Flutter configuration
-└── analysis_options.yaml     # Dart analysis rules
 ```
-
-## Prerequisites
-
-- Flutter SDK compatible with the Dart constraint in `pubspec.yaml` (`^3.12.2`).
-- Android Studio or Android SDK with an emulator or physical Android device.
-- A Firebase project with Email/Password sign-in enabled.
-- A Firebase Android app configured for this project. The repository already contains generated Firebase options and `android/app/google-services.json`, but a different Firebase project requires regenerating both configurations.
-
-The current Firebase options explicitly support Android. iOS, web, macOS, Windows, and Linux are not configured by `firebase_options.dart`.
-
-## Installation and Setup
-
-Clone the repository and install Flutter dependencies:
-
-```bash
-git clone https://github.com/lohith-g-45/Diabetic-Retinopathy-.git
-cd Diabetic-Retinopathy-
 flutter pub get
-```
-
-In the Firebase Console:
-
-1. Open the Firebase project configured for the app, or create a project of your own.
-2. Add an Android app using the package/application ID configured under `android/app`.
-3. Enable the Email/Password provider under Firebase Authentication.
-4. If using another Firebase project, replace the generated Android configuration by running the FlutterFire configuration workflow and placing the resulting files in the expected locations.
-
-No `.env` file or runtime API key is required by the current application code. Firebase configuration is compiled into the generated platform configuration files; do not publish credentials for an unrelated project or commit additional secrets.
-
-## Running the Project
-
-Check the connected device and run the Android app:
-
-```bash
-flutter devices
 flutter run
 ```
 
-For a release APK:
+Online grading and sharing need the server key. It is **never stored in the project**; pass it at run/build time from
+your password manager:
 
-```bash
-flutter build apk --release
+```
+flutter run --dart-define=DR_API_KEY=<the server key>
 ```
 
-## Usage
+Optionally `--dart-define=DR_API_BASE=<url>` points the app at another server. Without a key the app builds and works, and
+the online features say "not available in this build".
 
-1. Launch the app on Android.
-2. Create an account or sign in.
-3. Add a patient and enter the required demographic information.
-4. Open the patient and select **New Visit**.
-5. Capture a photo or choose one from the gallery, select the left or right eye, and optionally add notes.
-6. Save the visit and review the on-device screening result.
-7. Open the visit later to review the stored image, source, confidence, model version, and notes.
+Sign-in uses the Firebase project configured in `lib/firebase_options.dart` and `android/app/google-services.json`. To run
+against your own Firebase project, replace both (see [docs/package_rename.md](docs/package_rename.md)).
 
-## Database
+Release builds: [docs/release_notes.md](docs/release_notes.md). **Read its section 4 before installing on a phone that
+already holds data.**
 
-The app uses a local SQLite database named `dr_screening_app.db`. The schema currently contains:
+## Tests
 
-| Table | Important fields | Relationship |
-| --- | --- | --- |
-| `patients` | `id`, `name`, `age`, `gender`, `phone`, `created_at` | Parent of visits |
-| `visits` | `id`, `patient_id`, `visit_date`, `eye_side`, `notes` | Belongs to a patient |
-| `images` | `id`, `visit_id`, `local_file_path`, `source`, `timestamp` | Belongs to a visit |
-| `diagnoses` | `id`, `image_id`, `prediction`, `confidence`, `model_version` | Belongs to an image |
-
-Foreign-key enforcement is enabled. Patient and visit deletion is performed explicitly in a transaction because the schema does not define `ON DELETE CASCADE`; linked image files are then removed on a best-effort basis.
-
-## Machine Learning / AI
-
-The repository includes `dr_model.tflite` and loads it with `tflite_flutter`. The inference service identifies the model version as `mobilenetv2-aptos-v1` and performs binary classification:
-
-- `No DR`
-- `Referable DR`
-
-The model input is prepared as follows:
-
-1. Decode the selected image.
-2. Crop non-content black borders using a brightness tolerance.
-3. Resize to `224 x 224` pixels.
-4. Apply CLAHE-style contrast enhancement to the HSL lightness channel.
-5. Normalize RGB values to the `0-1` range.
-6. Run the TensorFlow Lite interpreter and compare the output with a `0.5` threshold.
-
-The service treats the raw model output as the probability of `Referable DR` and converts it to the probability of the predicted label for `No DR` results. The exact training pipeline, dataset split, training code, and evaluation metrics are not included in this repository. The implementation comments note that the CLAHE parameters are a best-effort port because those values are not stored in the compiled model.
-
-## Results and Performance
-
-No reliable accuracy, precision, recall, F1 score, latency, or other production performance metrics are documented in the repository. The integration test verifies that the model loads and produces expected labels for two externally supplied sample paths, but it is not a published model evaluation.
-
-## Security and Privacy Considerations
-
-- Authentication uses Firebase Email/Password authentication.
-- Retinal images and clinical records are stored locally in the app's SQLite database and application documents directory.
-- The repository does not implement a backend authorization layer, cloud database rules, encryption-at-rest policy, audit logging, or role-based access control.
-- This application should not be treated as a clinical diagnosis system without appropriate clinical validation, privacy review, and regulatory assessment.
-
-## Error Handling
-
-- Invalid image files raise a decode error in the inference service.
-- Camera and gallery permission failures are shown in the UI, with a settings action for permanently denied permissions.
-- Firebase authentication errors are mapped to user-readable messages for common error codes.
-- If inference fails after a visit and image have been saved, the app retains those records and reports that analysis failed.
-- Missing image files are rendered with a broken-image fallback rather than crashing the detail screen.
-
-## Testing
-
-Run the unit and widget tests with:
-
-```bash
-flutter test
+```
+flutter analyze
+flutter test --exclude-tags "experiment || golden"
 ```
 
-`test/db_test.dart` exercises patient, visit, image, diagnosis, and patient-name search operations using the FFI-backed SQLite implementation. `test/widget_test.dart` is the default Flutter counter smoke test and is not an application-specific UI test.
+* The default run uses only code and temporary files; it needs no phone, no network and no data sets.
+* Tests tagged `golden` compare the image preprocessing with reference tensors that are kept **outside** the repository (they
+  are derived from a data set that must not be committed). They are run on the author's PC only.
+* Tests tagged `experiment` are one-off measurements.
+* `integration_test/` needs a phone. **Always** run it with `--no-uninstall`, otherwise Flutter removes the app and its
+  database from the phone afterwards:
+  `flutter test integration_test/<file> -d <device> --no-uninstall`.
+* Continuous integration (`.github/workflows/ci.yml`) runs the analyzer and the default test run on every push.
 
-The model verification test requires a real Android device or compatible integration-test environment, the TFLite runtime, and two files at the paths defined in the test:
+## Project layout
 
-```text
-/sdcard/Download/no_dr_test_case.jpg
-/sdcard/Download/referable_dr_test_case.jpg
+```
+lib/
+  main.dart            start-up, error handling, routing
+  config/              build-time settings (server URL, key from --dart-define)
+  consent/             the consent wording and its versions
+  db/                  SQLite helper, schema migrations, encryption, key store
+  models/              Patient, Visit, ImageRecord, Diagnosis, SyncOutboxRow
+  screens/             sign-in, patient list, patient, visit, capture, settings, about
+  services/            inference, preprocessing, online grading, sync, consent gate, wipe
+  utils/               validation, logging helper, error messages, date formatting
+  widgets/             shared widgets
+assets/models/         the on-device TensorFlow Lite model
+test/                  unit and widget tests
+integration_test/      tests that need a phone
+docs/                  design notes, user guide, release notes, limitations
+android/               Android project (signing and shrinking rules in app/)
 ```
 
-Run it with:
+## Documentation
 
-```bash
-flutter test integration_test/model_verification_test.dart
-```
+| Document | For |
+|---|---|
+| [docs/user_guide.md](docs/user_guide.md) | doctors using the app |
+| [docs/architecture.md](docs/architecture.md) | developers |
+| [docs/known_limitations.md](docs/known_limitations.md) | everyone - read before relying on a result |
+| [docs/consent_notes.md](docs/consent_notes.md), [docs/privacy_notes.md](docs/privacy_notes.md) | ethics review |
+| [docs/sync_notes.md](docs/sync_notes.md), [docs/online_grading_notes.md](docs/online_grading_notes.md) | the two network features |
+| [docs/encryption_notes.md](docs/encryption_notes.md) | database encryption and its risks |
+| [docs/release_notes.md](docs/release_notes.md), [docs/package_rename.md](docs/package_rename.md) | building, signing, renaming |
+| [docs/DECISIONS.md](docs/DECISIONS.md), [docs/PROGRESS.md](docs/PROGRESS.md), [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) | how and why it was built |
+| [CHANGELOG.md](CHANGELOG.md) | what changed |
 
-The sample images and their labels are not included in the repository, so this integration test cannot run successfully until those device files are provided.
+## Repository hygiene (read this)
 
-## Limitations
+Full details: [docs/repository_hygiene.md](docs/repository_hygiene.md).
 
-- Android is the only configured target platform.
-- The application has no server-side API or multi-device synchronization.
-- Model training and validation code, dataset files, and verified metrics are absent.
-- The inference preprocessing contains documented assumptions about the original CLAHE configuration.
-- The default widget test is still the generated counter example.
-- Firebase configuration is project-specific and currently committed as generated Android/Dart configuration.
-- The application does not provide clinical diagnosis, treatment recommendations, or a documented regulatory workflow.
+* **Keep this repository private.** Earlier commits contain sample retina photographs that were taken from the internet
+  (folders `dr images`, `non dr images`, `test images`, `ppt images`) and the project review presentation. The photographs were
+  removed from the current files and are git-ignored, but **removing a file does not remove it from older commits**; history
+  was deliberately not rewritten. Anyone who can read the repository can still read them in old commits.
+* Two early commits also carry a personal/college e-mail address in their author field.
+* `DR_Screening_Phase2_Review.pptx` (about 0.8 MB, 11 slides) is still tracked. Its file properties name an author and an e-mail
+  address; check them before the repository is ever shared.
+* Never commit keys, keystores (`*.jks`, `key.properties`) or patient data. `.gitignore` covers the usual files, and the
+  server key only ever enters through `--dart-define`.
 
-## Future Improvements
+## Limitations (short list)
 
-- Add application-specific widget and end-to-end tests for authentication, patient management, image capture, and visit review.
-- Reproduce and document the model training and validation pipeline, including dataset provenance and clinically meaningful metrics.
-- Verify the preprocessing parameters against the model trainer and add automated regression fixtures.
-- Add a deliberate data-protection strategy, including encryption, access control, audit logging, and a reviewed retention policy.
-- Add supported-platform configuration and CI checks if iOS or other targets are required.
-- Consider a secure, authenticated synchronization service if records must be shared across devices.
-
+No clinical validation; accuracy on photographs from the real camera rig is unmeasured; photo files are not encrypted; the
+server key inside an APK can be extracted; the free server sleeps and may lose data; English only. The full list is in
+[docs/known_limitations.md](docs/known_limitations.md).
