@@ -55,7 +55,45 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
   VisitSaveService get _service => widget.saveService ?? VisitSaveService.instance;
 
   @override
+  void initState() {
+    super.initState();
+    _notesController.addListener(_onNotesChanged);
+  }
+
+  void _onNotesChanged() {
+    if (mounted) setState(() {}); // "unsaved changes" depends on the notes
+  }
+
+  /// A photo or some notes that have not been saved.
+  bool get _hasUnsavedWork => !_saved && (_pickedFile != null || _notesController.text.trim().isNotEmpty);
+
+  Future<void> _askBeforeLeaving() async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const Key('leave-dialog'),
+        title: const Text('Discard this visit?'),
+        content: const Text('The photo and notes have not been saved. If you leave now they will be lost.'),
+        actions: [
+          TextButton(
+            key: const Key('leave-keep'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Keep editing'),
+          ),
+          FilledButton(
+            key: const Key('leave-discard'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Discard'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true && mounted) Navigator.of(context).pop();
+  }
+
+  @override
   void dispose() {
+    _notesController.removeListener(_onNotesChanged);
     _notesController.dispose();
     // Leaving without saving: do not leave the picked photo in the cache.
     final leftover = _pickedFile;
@@ -209,6 +247,18 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return PopScope<Object?>(
+      // Back button / back gesture: ask first when there is unsaved work; never while saving.
+      canPop: !_hasUnsavedWork && !_isSaving,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop || _isSaving) return;
+        _askBeforeLeaving();
+      },
+      child: _buildScaffold(context),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text('New Visit — ${widget.patient.name}')),
       body: SingleChildScrollView(

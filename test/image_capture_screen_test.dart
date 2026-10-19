@@ -349,6 +349,91 @@ void main() {
     });
   });
 
+  group('leaving with unsaved work asks first', () {
+    testWidgets('nothing picked and no notes: leaves at once, no question', (tester) async {
+      await openScreen(tester, saveService: service(), pickImage: (_) async => null);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('leave-dialog')), findsNothing);
+      expect(find.byType(ImageCaptureScreen), findsNothing);
+    });
+
+    testWidgets('a picked photo: asks; "Keep editing" stays and keeps the photo', (tester) async {
+      final picked = pickerFile('l1');
+      await openScreen(tester, saveService: service(), pickImage: (_) async => XFile(picked.path));
+      await pickWithCamera(tester);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('leave-dialog')), findsOneWidget);
+      expect(find.text('Discard this visit?'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('leave-keep')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ImageCaptureScreen), findsOneWidget);
+      expect(find.byKey(const Key('leave-dialog')), findsNothing);
+      expect(picked.existsSync(), isTrue);
+    });
+
+    testWidgets('a picked photo: "Discard" leaves, and nothing was saved', (tester) async {
+      final picked = pickerFile('l2');
+      await openScreen(tester, saveService: service(), pickImage: (_) async => XFile(picked.path));
+      await pickWithCamera(tester);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('leave-discard')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ImageCaptureScreen), findsNothing);
+      expect(await count(tester, 'visits'), 0);
+    });
+
+    testWidgets('typed notes alone also count as unsaved', (tester) async {
+      await openScreen(tester, saveService: service(), pickImage: (_) async => null);
+      await tester.enterText(find.widgetWithText(TextField, 'Notes (optional)'), 'left eye looked red');
+      await tester.pump();
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('leave-dialog')), findsOneWidget);
+    });
+
+    testWidgets('after a successful save the screen closes without asking', (tester) async {
+      final picked = pickerFile('l3');
+      await openScreen(tester, saveService: service(), pickImage: (_) async => XFile(picked.path));
+      await pickWithCamera(tester);
+
+      await tester.tap(saveButton);
+      await settle(tester, until: () => find.text('Referable DR').evaluate().isNotEmpty);
+      await tester.tap(find.text('OK'));
+      await settle(tester, until: () => find.byType(ImageCaptureScreen).evaluate().isEmpty);
+
+      expect(find.byKey(const Key('leave-dialog')), findsNothing);
+      expect(find.byType(ImageCaptureScreen), findsNothing);
+    });
+
+    testWidgets('after a FAILED save the work is still unsaved, so leaving still asks', (tester) async {
+      final picked = pickerFile('l4');
+      await openScreen(
+        tester,
+        saveService: service(copyPhoto: (_) async => throw const FileSystemException('simulated: disk full')),
+        pickImage: (_) async => XFile(picked.path),
+      );
+      await pickWithCamera(tester);
+      await tester.tap(saveButton);
+      await settle(tester, until: () => find.text(kSaveFailedMessage).evaluate().isNotEmpty);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('leave-dialog')), findsOneWidget);
+    });
+  });
+
   group('permissions: only the camera asks', () {
     testWidgets('the gallery never requests any permission and works', (tester) async {
       final picked = pickerFile('p1');
@@ -438,6 +523,8 @@ void main() {
       expect(picked.existsSync(), isTrue);
 
       await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('leave-discard'))); // "Discard this visit?"
       await tester.pumpAndSettle();
       await settle(tester, until: () => !picked.existsSync(), rounds: 20);
 
