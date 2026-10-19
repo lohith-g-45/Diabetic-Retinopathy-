@@ -53,7 +53,7 @@ void main() {
 
     // Disposable DB file, separate from the app's real data.
     DatabaseHelper.testDbPath =
-        '/data/data/com.example.dr_screening_app/cache/verification_test.db';
+        '/data/data/io.github.lohithg45.drscreening/cache/verification_test.db';
     await DatabaseHelper.instance.close();
 
     final prediction = await DrInferenceService.instance.predict(referableDrPath);

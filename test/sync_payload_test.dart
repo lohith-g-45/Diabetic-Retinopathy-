@@ -91,7 +91,7 @@ void main() {
       const name = 'Asha Rao';
       const phone = '9000000001';
       const exactDate = '2026-10-18';
-      const path = '/data/user/0/com.example.dr_screening_app/app_flutter/retina_images/visit_123.jpg';
+      const path = '/data/user/0/io.github.lohithg45.drscreening/app_flutter/retina_images/visit_123.jpg';
       final text = jsonEncode(_build(visitDate: exactDate));
       for (final secret in [name, 'Asha', 'Rao', phone, exactDate, '2026-10-18', 'retina_images', path, '.jpg', 'notes', 'phone', 'name']) {
         expect(text.toLowerCase(), isNot(contains(secret.toLowerCase())), reason: 'payload must not contain "$secret"');

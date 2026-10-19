@@ -34,8 +34,8 @@ void main() {
     });
 
     test('the application id is unchanged (renaming is a separate, user-driven step)', () {
-      expect(gradle, contains('applicationId = "com.example.dr_screening_app"'));
-      expect(gradle, contains('namespace = "com.example.dr_screening_app"'));
+      expect(gradle, contains('applicationId = "io.github.lohithg45.drscreening"'));
+      expect(gradle, contains('namespace = "io.github.lohithg45.drscreening"'));
     });
   });
 
