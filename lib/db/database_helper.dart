@@ -11,6 +11,8 @@ import '../models/image_record.dart';
 import '../models/patient.dart';
 import '../models/sync_outbox_row.dart';
 import '../models/visit.dart';
+import 'database_codec.dart';
+import 'encryption_migrator.dart' show DatabasePlan, EncryptionStatus;
 
 class DatabaseHelper {
   DatabaseHelper._internal();
@@ -21,6 +23,15 @@ class DatabaseHelper {
   // Overrides the on-disk path used by _initDatabase. Tests point this at a
   // disposable temp file instead of the app's real database file.
   static String? testDbPath;
+
+  // How the real database is opened: which file, which codec, which key (set once at start-up by
+  // EncryptionService). Null means "the original unencrypted file", which is also what every unit test uses.
+  static DatabasePlan? _plan;
+
+  static void usePlan(DatabasePlan? plan) => _plan = plan;
+
+  /// The plan in use (null = the original unencrypted file). For Settings and tests.
+  static DatabasePlan? get activePlan => _plan;
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -39,10 +50,17 @@ class DatabaseHelper {
   }
 
   Future<Database> _initDatabase() async {
-    final path = testDbPath ?? join(await getDatabasesPath(), 'dr_screening_app.db');
+    final plan = testDbPath == null ? _plan : null; // a test path always wins
+    if (plan != null && plan.status == EncryptionStatus.blocked) {
+      // never open (and so never create) anything while the encrypted database cannot be unlocked
+      throw StateError('The patient database is locked.');
+    }
+    final path = testDbPath ?? plan?.path ?? join(await getDatabasesPath(), 'dr_screening_app.db');
+    final codec = plan?.codec ?? const PlainSqfliteCodec();
 
-    return openDatabase(
+    return codec.open(
       path,
+      key: plan?.key,
       version: schemaVersion,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
