@@ -15,7 +15,7 @@
   followed by a confirmation box - *"The patient has been given this information and
   agrees."* The box is **never pre-ticked**. Two ways to save:
   * **Save patient with consent** - enabled only after the doctor ticks the box.
-  * **Save without consent (offline screening only)** - always available; the patient
+  * **Save without consent (on-device screening only)** - always available; the patient
     is saved with no consent, whatever the state of the box.
 * **Existing patient** (Patient screen): a Consent card shows the status and offers
   **Record consent** (opens the consent text, an unticked box, and a Record button) or

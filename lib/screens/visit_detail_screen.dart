@@ -14,6 +14,7 @@ import '../services/uncertainty_check.dart';
 import '../services/visit_save_service.dart';
 import '../utils/app_log.dart';
 import '../utils/date_format.dart';
+import '../utils/eye_label.dart';
 import '../widgets/error_retry_view.dart';
 import '../widgets/online_grading_card.dart';
 import 'consent_screen.dart';
@@ -174,7 +175,7 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('${formatDisplayDate(visit.visitDate)} — Eye: ${visit.eyeSide}'),
+        title: Text('${formatDisplayDate(visit.visitDate)} — Eye: ${eyeLabel(visit.eyeSide)}'),
         actions: [
           if (_isDeleting)
             const Padding(
@@ -386,11 +387,11 @@ class UncertaintyBanner extends StatelessWidget {
   static String reasonText(UncertaintyReason reason) {
     switch (reason) {
       case UncertaintyReason.disagreement:
-        return 'The offline and online results disagree.';
+        return 'The on-device and online results disagree.';
       case UncertaintyReason.onlineLowConfidence:
         return 'The online result is not confident in any single grade.';
       case UncertaintyReason.offlineBorderline:
-        return 'The offline result is close to the decision line.';
+        return 'The on-device result is close to the decision line.';
     }
   }
 

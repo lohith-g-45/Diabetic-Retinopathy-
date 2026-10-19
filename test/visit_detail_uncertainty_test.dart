@@ -105,9 +105,9 @@ void main() {
 
     expect(banner, findsOneWidget);
     expect(find.text(UncertaintyBanner.headline), findsOneWidget);
-    expect(find.text('The offline and online results disagree.'), findsOneWidget);
+    expect(find.text('The on-device and online results disagree.'), findsOneWidget);
     expect(find.text('The online result is not confident in any single grade.'), findsOneWidget);
-    expect(find.text('The offline result is close to the decision line.'), findsNothing);
+    expect(find.text('The on-device result is close to the decision line.'), findsNothing);
 
     expect(topClassText(tester), 'Most likely: No DR');
     // bars and percentages unchanged
@@ -168,8 +168,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.text(UncertaintyBanner.headline), findsNothing);
-    expect(find.text('The offline result is close to the decision line.'), findsNothing);
-    expect(find.text('The offline and online results disagree.'), findsNothing);
+    expect(find.text('The on-device result is close to the decision line.'), findsNothing);
+    expect(find.text('The on-device and online results disagree.'), findsNothing);
   });
 
   testWidgets('borderline on-device result WITH an online result keeps the standard wording and reason lines',
@@ -189,7 +189,7 @@ void main() {
     expect(banner, findsOneWidget);
     expect(find.text(UncertaintyBanner.headline), findsOneWidget);
     expect(find.text(UncertaintyBanner.headlineOnDeviceOnly), findsNothing);
-    expect(find.text('The offline result is close to the decision line.'), findsOneWidget);
+    expect(find.text('The on-device result is close to the decision line.'), findsOneWidget);
   });
 
   testWidgets('LIVE: opens offline-only and confident, online resolves with the screenshot values, banner appears',
@@ -206,7 +206,7 @@ void main() {
 
     expect(find.byKey(const Key('online-card-done')), findsOneWidget);
     expect(banner, findsOneWidget, reason: 'banner must appear without reopening the screen');
-    expect(find.text('The offline and online results disagree.'), findsOneWidget);
+    expect(find.text('The on-device and online results disagree.'), findsOneWidget);
     expect(topClassText(tester), 'Most likely: No DR');
   });
 
@@ -286,7 +286,7 @@ void main() {
       await open(tester, s!.visit);
 
       expect(banner, findsOneWidget);
-      expect(find.text('The offline and online results disagree.'), findsOneWidget);
+      expect(find.text('The on-device and online results disagree.'), findsOneWidget);
       expect(find.textContaining('Results differ'), findsNothing);
       expect(topClassText(tester), 'Moderate');
 
@@ -313,7 +313,7 @@ void main() {
       await open(tester, s!.visit);
 
       expect(banner, findsOneWidget);
-      expect(find.text('The offline and online results disagree.'), findsOneWidget);
+      expect(find.text('The on-device and online results disagree.'), findsOneWidget);
       expect(find.text('No DR'), findsWidgets, reason: 'the offline result is still shown');
       expect(find.text('Confidence: 90.0%'), findsOneWidget);
       expect(topClassText(tester), 'Mild', reason: 'the online grade is still shown, unreplaced');
@@ -356,14 +356,14 @@ void main() {
 
       expect(find.byKey(const Key('online-card-done')), findsOneWidget);
       expect(banner, findsOneWidget);
-      expect(find.text('The offline and online results disagree.'), findsOneWidget);
+      expect(find.text('The on-device and online results disagree.'), findsOneWidget);
     });
 
     testWidgets('SCREENSHOT case: banner says "disagree" (online P(any DR) = 60.6%), no old box', (tester) async {
       final s = await tester.runAsync(() => seed((id) => offlineNoDr(id, stored: _screenshotProbs, grade: 'No DR')));
       await open(tester, s!.visit);
 
-      expect(find.text('The offline and online results disagree.'), findsOneWidget);
+      expect(find.text('The on-device and online results disagree.'), findsOneWidget);
       expect(find.textContaining('Results differ'), findsNothing);
     });
 
@@ -383,7 +383,7 @@ void main() {
       await open(tester, s!.visit);
 
       expect(banner, findsOneWidget, reason: 'online top class is below 50%');
-      expect(find.text('The offline and online results disagree.'), findsNothing);
+      expect(find.text('The on-device and online results disagree.'), findsNothing);
       expect(find.text('The online result is not confident in any single grade.'), findsOneWidget);
       expect(find.textContaining('Results differ'), findsNothing);
     });

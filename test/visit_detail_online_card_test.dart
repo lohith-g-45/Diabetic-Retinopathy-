@@ -123,7 +123,7 @@ void main() {
     expect(find.byKey(const Key('online-card-done')), findsOneWidget);
     expect(tester.widget<Text>(find.byKey(const Key('online-card-top-class'))).data, 'Moderate');
     expect(find.byKey(const Key('uncertainty-banner')), findsOneWidget);
-    expect(find.text('The offline and online results disagree.'), findsOneWidget);
+    expect(find.text('The on-device and online results disagree.'), findsOneWidget);
     expect(find.textContaining('Results differ'), findsNothing, reason: 'the old box is gone');
     expect(
       tester.getTopLeft(find.byKey(const Key('uncertainty-banner'))).dy,
