@@ -96,8 +96,9 @@ network address, as any web server can.
   sent "to a server" and a grade comes back; it makes no promise about retention on the server,
   and this document cannot either. The ethics committee should ask the server operator.
   Withdrawal cannot recall a photo that was already sent.
-* **Data on the phone is not encrypted yet** (a later stage), and photos are ordinary files in
-  the app's private storage. Android backups of the app are switched off (stage 1a).
+* **Photographs are ordinary, unencrypted files** in the app's private storage. The patient **database** can be
+  encrypted at rest (see `encryption_notes.md`; not yet verified on a phone). Android backups of the app are
+  switched off.
 * **The consent text promises only things the app does.** If the app changes, re-check every
   sentence of the text before shipping.
 * **Not a data-protection impact assessment.** Retention periods, the right to access or erase

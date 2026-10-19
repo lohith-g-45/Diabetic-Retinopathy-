@@ -4,9 +4,11 @@ What the app does (and does not do) to keep patient data on the phone. Nothing h
 substitute for a data-protection assessment by the institution.
 
 ## Where patient data lives
-* The SQLite database `dr_screening_app.db` (patients, visits, images, diagnoses, settings) in the app's
-  private storage. **Not encrypted** unless the encryption stage of this work was completed - see
-  `docs/encryption_notes.md` for the current state.
+* The SQLite database (patients, visits, images, diagnoses, settings, sync outbox) in the app's private storage.
+  It is encrypted at rest with SQLCipher once the migration has run **and** Settings shows "Database encryption: ON"
+  (built and unit-tested against a stand-in; not yet run on a phone - see `docs/encryption_notes.md`). Until then, or
+  if Settings says OFF, it is an ordinary unencrypted file. After migrating, a copy of the old unencrypted database is
+  kept until the user deletes it in Settings.
 * Photographs: `<app documents>/retina_images/visit_<unique>.<ext>` (app-private storage, not encrypted).
 * Upload copies for online grading are built **in memory** only; no file is written.
 * image_picker's temporary copies in the app cache folder (see "Cache sweep").
