@@ -43,3 +43,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Release signing: NEVER commit a keystore or the file that holds its passwords.
+key.properties
+**/key.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
