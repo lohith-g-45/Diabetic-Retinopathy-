@@ -13,5 +13,5 @@ Each stage is committed separately. Status values: **done**, **skipped** (with r
 | 6 | Usability | done | Search by name/phone, newest-first visits, clear eye labels, leave prompt, form validation/keyboards, terminology test. usability_notes.md |
 | 7 | Release readiness | done | R8 shrink + keep rules, signing from key.properties with a loud (verified) debug-key fallback, ignore rules verified, release APK built (90.3 MB fat, ~33.5 MB arm64), release_notes.md with the keystore steps and the phone checklist. Release build never installed or run. |
 | 8 | Repo hygiene, docs, CI | done | 33 sample photos untracked + ignored (history keeps them: documented), avoid_print fixed (analyze: no issues), README rewritten, user_guide, architecture, repository_hygiene, CHANGELOG, CI workflow. CI never run. |
-| 9 | Package name | pending | needs user |
+| 9 | Package name | needs user | Not changed. docs/package_rename.md lists every file, Firebase and API-key steps, and the phone consequence. |
 | 10 | Final regression and report | pending | |

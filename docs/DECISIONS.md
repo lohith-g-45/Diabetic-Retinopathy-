@@ -44,3 +44,4 @@ had to be made, the safest default was taken and is recorded here, newest at the
 | 37 | 8 | How to fix avoid_print in tests? | debugPrint (same output, no lint) | Keeps the device test's console output, which is its purpose; no behaviour change |
 | 38 | 8 | PPTX: remove it? | Left tracked; reported in docs/repository_hygiene.md | Instruction: report only; its properties contain an author name and an e-mail address, so the e-mail is not copied into docs |
 | 39 | 8 | CI scope | analyze + default tests on push/pull_request, ubuntu, Flutter 3.44.6, read-only permissions, no secrets, no release build | No secrets or golden data are available to CI; tests were only ever run on Windows, so a first Linux run may show path-related failures (not verified) |
+| 40 | 9 | Rename the application id? | No - docs/package_rename.md only; marked needs user | Touches Firebase, Google Cloud and the phone (new id = separate empty app); instructed not to change it |
