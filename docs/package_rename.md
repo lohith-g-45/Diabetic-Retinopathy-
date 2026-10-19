@@ -1,12 +1,22 @@
 # Renaming the application id (package name)
 
-**Status: the code has been renamed; the Google Cloud and phone steps are still yours.**
-The application id was `com.example.dr_screening_app` (a placeholder prefix that Google Play does not accept) and is now
-**`io.github.lohithg45.drscreening`**. Done in the repository (section 3): Gradle `namespace` and `applicationId`, the `MainActivity.kt` package and folder,
-`android/app/google-services.json` (downloaded from the Firebase console for the new Android app) and the Android block of `lib/firebase_options.dart`
-(the app id; the API key and sender id were identical for both apps), and the tests that quote the id. The rename was built and tested but **never installed on a phone**.
-**Still to do by you:** section 2 (Google Cloud API-key restriction for the new package + SHA-1), the SHA-1 fingerprints in Firebase (section 1.3),
-and the phone steps in section 0 and 5. The id can **never be changed again** once the app is on Google Play.
+**Status: DONE (2026-10-19 / 20), with one step deliberately deferred.**
+The application id was `com.example.dr_screening_app` (a placeholder prefix that Google Play does not accept) and is now **`io.github.lohithg45.drscreening`**
+(merged to `main`, `1c15c4b`). In the repository: Gradle `namespace` and `applicationId`, the `MainActivity.kt` package and folder,
+`android/app/google-services.json` (downloaded from the Firebase console for the new Android app), the Android block of `lib/firebase_options.dart`
+(the app id; the API key and sender id were identical for both apps), and the tests that quote the id.
+
+What has been seen since (all **user-reported** unless marked):
+* Sign-in works under the new id, in the debug build and in the release build signed with the owner's own keystore.
+* The release signer certificate SHA-1 is `5c2bb81469682fb21d98c63762aedd96f4142c7a` (**measured** with `apksigner`) and it is **registered in Firebase**.
+* The new id is a **separate app with an empty database**. The old app (`com.example.dr_screening_app`) and its data are still on the phone. That data **cannot be
+  moved**: the database key lives in the old app's Android Keystore and is bound to that app. The old app also still holds its unencrypted pre-encryption
+  copy until it is uninstalled.
+
+**Deferred - still open:** the Google Cloud API key used by Firebase is currently **unrestricted** (section 2). If you restrict it later, you must add **every**
+package + SHA-1 pair that signs in, or those builds stop working: (1) the old debug build (`com.example.dr_screening_app` + the debug key's SHA-1), (2) the new debug build
+(`io.github.lohithg45.drscreening` + the debug key's SHA-1) and (3) the new release build (`io.github.lohithg45.drscreening` + `5c2bb81469682fb21d98c63762aedd96f4142c7a`).
+The id can **never be changed again** once the app is on Google Play.
 
 ## 0. What the phone will do (read before you start)
 Android treats the new id as a **different app**. Installing it does **not** update the old one:
@@ -29,7 +39,7 @@ the phone only holds test data, simply start fresh). Do not uninstall the old ap
 5. In *Authentication* check that Email/Password is still enabled (it is project-wide).
 6. Existing doctor accounts keep working: they belong to the project, not to the app.
 
-## 2. Google Cloud console - API key restrictions
+## 2. Google Cloud console - API key restrictions (DEFERRED: the key is currently unrestricted)
 Console -> *APIs & Services* -> *Credentials*. For the Android API key(s) that Firebase created (named like "Android key"):
 * Application restriction = **Android apps**; add an entry for the **new package name** with the SHA-1 of the **debug** key, and another
   entry with the SHA-1 of the **release** key. Remove the old package entries once you have retired the old app.

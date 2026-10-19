@@ -17,6 +17,14 @@
   files). To use it: `--obfuscate --split-debug-info=build/symbols` and keep `build/symbols` safe.
 
 ## 2. Create your own keystore (once, on your PC)
+> **Done (2026-10-19 / 20).** The owner created a release keystore **outside this repository**; it is referenced only through the git-ignored
+> `android/key.properties`. Its contents and path were never read, printed or committed by the tooling. The release APK signed with it is 91.4 MB
+> (user-reported) and its signer certificate SHA-1 is `5c2bb81469682fb21d98c63762aedd96f4142c7a` (measured with `apksigner`), registered in Firebase.
+> **Backup is required:** keep two offline copies of the keystore file *and* its passwords (password manager + USB stick). Without them no later
+> update will be accepted as the same app, and the signing key cannot be recreated. **Never commit** the keystore or `key.properties`
+> (`.gitignore` blocks `*.jks`, `*.keystore`, `*.p12`, `*.pfx` and `key.properties`; check with `git check-ignore -v android/key.properties`).
+> The steps below are kept for reference and for anyone who has to create a second keystore.
+
 You choose the passwords. **Never paste them into a chat, a file in this repository, or a commit.** Keep two offline
 copies of the keystore file and the passwords (a password manager and a USB stick): if you lose the keystore you can
 never publish an update that Android accepts as the same app.
@@ -134,3 +142,11 @@ without a `key.properties` and without a server key. It **succeeded**.
   `android/key.properties` and signs with it has only been checked by reading and by `test/release_config_test.dart`. The first
   time you build with your own keystore, run `apksigner verify --print-certs` (section 3) and confirm it shows your certificate
   and that the WARNING box is gone.
+
+## 7. Update (2026-10-19 / 20): the release build signed with the owner's keystore, run on the phone
+Superseding section 6 (which was a debug-signed build that was never installed): a release APK (91.4 MB, user-reported) signed with the owner's own keystore was
+installed and used on the phone. Because the application id *and* the signing key are both different from the old debug app, Android installed it as a **separate
+new app** (not an update), with an empty database; the old app and its data remained untouched. User-reported results: sign-in, "Server key: set in this build",
+"Database encryption: ON", offline screening in flight mode, online grading, sync (server count 6 to 7, measured) and survival of a force-stop restart all worked.
+That is the R8 sanity check of section 5, rows 9-11, passed for those features. The speed and memory table (rows 1-8) has not been reported.
+Full table: `docs/FINAL_REPORT.md` section 10.
