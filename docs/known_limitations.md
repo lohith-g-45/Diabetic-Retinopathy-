@@ -20,11 +20,12 @@ current code; where something has not been tested, it says so.
 6. **Photograph files are not encrypted.** Only the database is (SQLCipher). Photos sit in the app's private folder, protected by Android's
    app sandbox and the phone's screen lock, not by encryption. A rooted phone or a forensic copy can read them.
 7. **The server key can be extracted from the APK.** The key is compiled in through `--dart-define`; anyone who has the APK can recover it.
-   It identifies the app, it does not authenticate a person. Treat the server as being open to anyone holding an APK, rate-limit it, and rotate
-   the key if an APK leaks.
-8. **Encryption of the database was only tested against a stand-in codec.** The real SQLCipher codec and the loss-of-key behaviour need the
-   on-device test (`integration_test/encryption_device_test.dart`) on a phone; it has not been run. If the Keystore is unusable the app falls
-   back to an unencrypted database and shows OFF in Settings. If the key is lost (for example the app's data is cleared, or the Keystore is reset) the records **cannot be recovered**.
+   It identifies the app, it does not authenticate a person. This is **accepted for the prototype**. Treat the server as being open to anyone holding an
+   APK, rate-limit it, and rotate the key if an APK leaks.
+8. **Database encryption is only partly verified on a phone.** The release build shows "Database encryption: ON" (user-reported), so the real SQLCipher
+   codec and the Keystore worked on a fresh database. **Not yet exercised:** migrating an existing unencrypted database (the renamed app started empty), the
+   key-loss "blocked" screen, and `integration_test/encryption_device_test.dart`. If the Keystore is unusable the app falls back to an unencrypted database
+   and shows OFF in Settings. If the key is lost (for example the app's data is cleared, or the Keystore is reset) the records **cannot be recovered**.
 9. **The consent wording has not been reviewed by an ethics committee** and is not legal advice. It is in plain language written by the
    developers. Use test images only until your committee has approved the text and the study.
 10. There is **no guardian / minor flow**: consent is recorded for the patient by the doctor; consent on behalf of a child or an adult unable
@@ -34,19 +35,23 @@ current code; where something has not been tested, it says so.
 12. Deleting data on the phone cannot recall anything already received by a server.
 
 ## Server and network
-13. **The free Render server's storage is ephemeral.** Records received by the sync endpoint can disappear when the server restarts or
-    redeploys, unless a persistent database or disk is attached (none is set up; see [sync_notes.md](sync_notes.md)).
-14. The free server sleeps after about 15 minutes idle; the first online request can take about a minute. Online grading is never retried
-    automatically.
-15. The sync behaviour was exercised only against a local fake modelled on the server's source; the deployed server was not tested by this
-    work.
-
+13. **Sync storage is now persistent but is a free service.** Records are kept in Neon Postgres (free tier, Singapore), and survived a Render restart
+    (measured). The free tiers can be paused, limited or removed by the providers: keep your own backups (`D:\dr_backend\docs\persistent_storage.md`
+    in the backend repository, section 5). If the database is unreachable the server answers 503 and the phone retries later.
+14. The free Render server sleeps when idle; a cold start takes **30-50 s** (user-reported) and the first online request can take up to about a minute.
+    Online grading is never retried automatically.
+15. Sync was first exercised against a local fake of the server, and has since been used against the deployed server (the diagnosis count rose 5 to 6 to 7,
+    measured). Sustained or concurrent use has not been tested.
 ## Software and process
-16. **The release build has never been installed or run.** It builds, but R8 shrinking can break reflection-heavy libraries (TensorFlow Lite,
-    SQLCipher, Firebase) at run time; the phone checklist in [FINAL_REPORT.md](FINAL_REPORT.md) is the test.
-17. The signing path that uses a real keystore was never built (no keystore may be created by the tooling). Until the owner creates one, release
-    builds are signed with the debug key and must not be distributed.
-18. The application id was changed from the placeholder `com.example.dr_screening_app` to `io.github.lohithg45.drscreening`, but this has only been built, never installed: a phone that has the old app gets a second, empty app ([package_rename.md](package_rename.md)).
+16. **The release build has been installed and used on the phone** (user-reported, 2026-10-19 / 20): sign-in, database encryption ON, offline screening,
+    online grading, sync and a force-stop restart worked. Not every feature was exercised in the release build (see `FINAL_REPORT.md` section 9), so R8 shrinking
+    could still break something that was not used.
+17. The release APK is signed with the owner's own keystore, kept **outside the repository** and never committed. If the keystore or its passwords are lost, no
+    later update will be accepted as the same app: keep two offline copies. The Gradle fallback to the debug key (with a loud warning) still exists when
+    `key.properties` is missing; such an APK must not be distributed.
+18. The application id is now `io.github.lohithg45.drscreening` (was `com.example.dr_screening_app`). It is a **separate app with an empty database**; sign-in works under it (user-reported).
+    The old app and its data remain on the phone and **cannot be moved** to the new one (the database key is bound to the old app's Keystore). The old app
+    also keeps its pre-encryption **unencrypted** database copy until the user uninstalls it ([package_rename.md](package_rename.md)).
 19. The no-permission gallery path (photo picker without storage permission) was verified from the plugin's source code and not on every
     Android version.
 20. **English only.** There are no translations, and the text size and screen-reader behaviour were tested only to 150 % text size.
@@ -55,3 +60,7 @@ current code; where something has not been tested, it says so.
 23. The repository history still contains internet-sourced sample photographs and a presentation; the repository must stay private
     ([repository_hygiene.md](repository_hygiene.md)).
 24. A phone that is lost, wiped or replaced loses its records: there is no backup and no sync of patient records, by design.
+25. **The Google Cloud API key used by Firebase is unrestricted.** Restricting it was deferred. If it is restricted later, every package + SHA-1 pair must be
+    added, or those builds stop signing in: old debug (`com.example.dr_screening_app`), new debug and new release (`io.github.lohithg45.drscreening`, release SHA-1 `5c2bb81469682fb21d98c63762aedd96f4142c7a`).
+26. **Until the old app is uninstalled, its data stays on the phone,** including the unencrypted copy made before encryption existed. Uninstalling deletes that data for good;
+    decide first whether any of it is needed (it cannot be imported into the new app).
