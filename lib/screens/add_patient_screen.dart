@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../consent/consent_text.dart';
 import '../db/database_helper.dart';
 import '../models/patient.dart';
 import '../services/consent_service.dart';
 import '../utils/app_log.dart';
+import '../utils/patient_validation.dart';
 import '../widgets/consent_text_view.dart';
 
 class AddPatientScreen extends StatefulWidget {
@@ -133,25 +135,20 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
               TextFormField(
                 controller: _nameController,
                 decoration: const InputDecoration(labelText: 'Name'),
-                validator: (value) {
-                  if (value == null || value.trim().isEmpty) {
-                    return 'Enter patient name';
-                  }
-                  return null;
-                },
+                keyboardType: TextInputType.name,
+                textCapitalization: TextCapitalization.words,
+                textInputAction: TextInputAction.next,
+                inputFormatters: [LengthLimitingTextInputFormatter(kMaxNameLength)],
+                validator: validatePatientName,
               ),
               const SizedBox(height: 16),
               TextFormField(
                 controller: _ageController,
                 decoration: const InputDecoration(labelText: 'Age'),
                 keyboardType: TextInputType.number,
-                validator: (value) {
-                  final age = int.tryParse(value?.trim() ?? '');
-                  if (age == null || age <= 0 || age > 130) {
-                    return 'Enter a valid age';
-                  }
-                  return null;
-                },
+                textInputAction: TextInputAction.next,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(3)],
+                validator: validatePatientAge,
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
@@ -171,12 +168,12 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
                 controller: _phoneController,
                 decoration: const InputDecoration(labelText: 'Phone'),
                 keyboardType: TextInputType.phone,
-                validator: (value) {
-                  if (value == null || value.trim().isEmpty) {
-                    return 'Enter phone number';
-                  }
-                  return null;
-                },
+                textInputAction: TextInputAction.done,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9+\-\s().]')),
+                  LengthLimitingTextInputFormatter(24),
+                ],
+                validator: validatePatientPhone,
               ),
               const SizedBox(height: 24),
               if (widget.isEditing)
@@ -222,7 +219,7 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
       OutlinedButton(
         key: const Key('save-without-consent'),
         onPressed: _isSaving ? null : () => _save(),
-        child: const Text('Save without consent (offline screening only)'),
+        child: const Text('Save without consent (on-device screening only)'),
       ),
       const SizedBox(height: 4),
       Text(

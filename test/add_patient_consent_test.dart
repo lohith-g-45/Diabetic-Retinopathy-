@@ -120,7 +120,7 @@ void main() {
       expect(find.text(kConsentCheckboxLabel), findsOneWidget);
       expect(enabled(tester, withConsent), isFalse, reason: 'blocked until the doctor ticks');
       expect(enabled(tester, withoutConsent), isTrue);
-      expect(find.text('Save without consent (offline screening only)'), findsOneWidget);
+      expect(find.text('Save without consent (on-device screening only)'), findsOneWidget);
     });
 
     testWidgets('ticking enables "with consent"; un-ticking disables it again', (tester) async {
