@@ -20,6 +20,7 @@ All notable changes to DR Screen. The app is a college project and has **no rele
 - **Documentation**: README, user guide, architecture, topic notes, known limitations, package-rename guide, final report; CI workflow.
 
 ### Changed
+- Application id renamed from `com.example.dr_screening_app` to `io.github.lohithg45.drscreening` (Firebase app, `google-services.json`, `firebase_options.dart`, `MainActivity` package, tests, docs). A phone with the old app gets a second, empty app.
 - Online upload copy no longer carries EXIF metadata.
 - Android permissions reduced to `INTERNET` and `CAMERA`.
 - Debug logging redacts SQL, parameters and file paths.

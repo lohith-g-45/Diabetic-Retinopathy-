@@ -11,8 +11,8 @@
 * **Signing** reads `android/key.properties` (git-ignored, with `*.jks`, `*.keystore`, `*.p12`, `*.pfx`). If it is missing or
   incomplete, the release build is signed with the **debug** key and prints a boxed **WARNING** in the build output.
   Such an APK works but must not be distributed.
-* The **application id is unchanged** (`com.example.dr_screening_app`); renaming it is a separate, user-driven step
-  (`docs/package_rename.md`).
+* The **application id is `io.github.lohithg45.drscreening`** (renamed from `com.example.dr_screening_app`, see
+  `docs/package_rename.md`). A phone that has the old app treats this as a **different app with an empty database**.
 * Dart-level obfuscation is **not** switched on by default (it makes crash traces unreadable unless you keep the symbol
   files). To use it: `--obfuscate --split-debug-info=build/symbols` and keep `build/symbols` safe.
 
@@ -71,6 +71,8 @@ adb exec-out run-as com.example.dr_screening_app cat databases/dr_screening_app.
 adb exec-out run-as com.example.dr_screening_app cat databases/dr_screening_app_enc.db > dr_backup\dr_screening_app_enc.db
 adb exec-out run-as com.example.dr_screening_app tar -c -C app_flutter retina_images > dr_backup\retina_images.tar
 ```
+  (These three commands are for the app that is **already on the phone**, which was installed under the **old** id
+  `com.example.dr_screening_app`. The renamed app (`io.github.lohithg45.drscreening`) is a separate app with its own empty data; after it is installed, use the new id in `run-as`.)
   Whichever of the first two files exists is your database (the second only after encryption has run). A failed command makes an
   empty file: check the sizes. If `tar` is missing on the phone, copy the photos one by one with `run-as ... cat`. Remember:
   `dr_screening_app.db` is **unencrypted patient data**; keep the backup somewhere safe and delete it when you no longer need
@@ -85,11 +87,11 @@ photos (about 12 MP and about 50 MP), online grading **off** for the offline num
 | # | What | How | Result |
 |---|---|---|---|
 | 1 | Device, Android version, free RAM | `adb shell getprop ro.product.model`, `adb shell getprop ro.build.version.release`, `adb shell cat /proc/meminfo \| findstr MemAvailable` | |
-| 2 | Cold start to the first screen | force-stop the app, then `adb shell am start -W -n com.example.dr_screening_app/.MainActivity`; read `TotalTime` (repeat 5 times) | |
-| 3 | Memory at rest on the patient list | `adb shell dumpsys meminfo com.example.dr_screening_app` -> `TOTAL PSS` | |
+| 2 | Cold start to the first screen | force-stop the app, then `adb shell am start -W -n io.github.lohithg45.drscreening/.MainActivity`; read `TotalTime` (repeat 5 times) | |
+| 3 | Memory at rest on the patient list | `adb shell dumpsys meminfo io.github.lohithg45.drscreening` -> `TOTAL PSS` | |
 | 4 | On-device analysis time, 12 MP photo | screen-record the Save (`adb shell screenrecord --time-limit 20 /sdcard/save.mp4`, then `adb pull`), count frames or seconds from the tap on Save to the result dialog (5 photos) | |
 | 5 | Same with the 50 MP photo | as above (the earlier debug-build figure was about 4 s) | |
-| 6 | Peak memory during step 4/5 | in a loop while saving: `1..40 \| % { adb shell dumpsys meminfo com.example.dr_screening_app \| Select-String "TOTAL PSS"; Start-Sleep -Milliseconds 500 }` and note the maximum | |
+| 6 | Peak memory during step 4/5 | in a loop while saving: `1..40 \| % { adb shell dumpsys meminfo io.github.lohithg45.drscreening \| Select-String "TOTAL PSS"; Start-Sleep -Milliseconds 500 }` and note the maximum | |
 | 7 | Memory after the result (should come back down) | `dumpsys meminfo` 30 s later | |
 | 8 | Online grading round trip (switch on, patient with consent) | time from Save to the online bars; note whether the server was asleep ("waking up" message) | |
 | 9 | Encryption | Settings shows "Database encryption: ON" (or OFF with a reason) | |

@@ -1,11 +1,12 @@
-# Renaming the application id (package name) - needs you
+# Renaming the application id (package name)
 
-**Status: NOT done, on purpose.** The application id is still `com.example.dr_screening_app`. `com.example` is a placeholder prefix that
-Google Play does not accept for a published app, so you must change it before any public distribution. It is a change that touches
-Firebase, Google Cloud and the phone, so it is yours to do; this page lists every step so nothing is missed.
-
-Choose the new id first, for example `in.ac.ksit.drscreen` (reverse of a domain you control, lower-case letters, digits and
-underscores, each part starting with a letter). It can **never be changed again** once the app is on Google Play.
+**Status: the code has been renamed; the Google Cloud and phone steps are still yours.**
+The application id was `com.example.dr_screening_app` (a placeholder prefix that Google Play does not accept) and is now
+**`io.github.lohithg45.drscreening`**. Done in the repository (section 3): Gradle `namespace` and `applicationId`, the `MainActivity.kt` package and folder,
+`android/app/google-services.json` (downloaded from the Firebase console for the new Android app) and the Android block of `lib/firebase_options.dart`
+(the app id; the API key and sender id were identical for both apps), and the tests that quote the id. The rename was built and tested but **never installed on a phone**.
+**Still to do by you:** section 2 (Google Cloud API-key restriction for the new package + SHA-1), the SHA-1 fingerprints in Firebase (section 1.3),
+and the phone steps in section 0 and 5. The id can **never be changed again** once the app is on Google Play.
 
 ## 0. What the phone will do (read before you start)
 Android treats the new id as a **different app**. Installing it does **not** update the old one:

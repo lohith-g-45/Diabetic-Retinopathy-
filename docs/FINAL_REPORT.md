@@ -192,6 +192,8 @@ adb exec-out run-as com.example.dr_screening_app cat databases/dr_screening_app_
 adb exec-out run-as com.example.dr_screening_app tar -c -C app_flutter retina_images > dr_backup\retina_images.tar
 ```
 
+(Written before the rename: these commands are for the app **already on the phone**, installed under the old id `com.example.dr_screening_app`. The renamed app is `io.github.lohithg45.drscreening` and starts with empty data.)
+
 A failed command leaves an empty file - check the sizes; whichever of the first two exists is your database (the encrypted one exists only after
 Stage 4's migration has run). `dr_screening_app.db` holds **unencrypted patient data**: keep the backup safe and delete it when you no longer need it.
 An encrypted backup cannot be opened without the key, which lives only in the phone's Keystore. (`run-as` only works on a debuggable build.)

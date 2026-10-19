@@ -46,7 +46,7 @@ current code; where something has not been tested, it says so.
     SQLCipher, Firebase) at run time; the phone checklist in [FINAL_REPORT.md](FINAL_REPORT.md) is the test.
 17. The signing path that uses a real keystore was never built (no keystore may be created by the tooling). Until the owner creates one, release
     builds are signed with the debug key and must not be distributed.
-18. The application id is still the placeholder `com.example.dr_screening_app` ([package_rename.md](package_rename.md)).
+18. The application id was changed from the placeholder `com.example.dr_screening_app` to `io.github.lohithg45.drscreening`, but this has only been built, never installed: a phone that has the old app gets a second, empty app ([package_rename.md](package_rename.md)).
 19. The no-permission gallery path (photo picker without storage permission) was verified from the plugin's source code and not on every
     Android version.
 20. **English only.** There are no translations, and the text size and screen-reader behaviour were tested only to 150 % text size.
