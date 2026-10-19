@@ -14,6 +14,7 @@ import '../services/uncertainty_check.dart';
 import '../services/visit_save_service.dart';
 import '../utils/app_log.dart';
 import '../utils/date_format.dart';
+import '../widgets/error_retry_view.dart';
 import '../widgets/online_grading_card.dart';
 import 'consent_screen.dart';
 
@@ -145,7 +146,17 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
     if (!mounted) return;
 
     setState(() => _isDeleting = true);
-    await DatabaseHelper.instance.deleteVisit(widget.visit.id!);
+    try {
+      await DatabaseHelper.instance.deleteVisit(widget.visit.id!);
+    } catch (e, st) {
+      AppLog.w('delete visit', error: e, stack: st);
+      if (!mounted) return;
+      setState(() => _isDeleting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not delete the visit. Nothing was changed. Please try again.')),
+      );
+      return;
+    }
 
     if (!mounted) return;
     Navigator.of(context).pop('deleted');
@@ -187,6 +198,15 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            AppLog.w('load visit', error: snapshot.error);
+            return ErrorRetryView(
+              message: 'Could not load this visit. Please try again.',
+              onRetry: () => setState(() {
+                _dataFuture = _load();
+              }),
+            );
           }
 
           final images = snapshot.data?.images ?? const <ImageRecord>[];

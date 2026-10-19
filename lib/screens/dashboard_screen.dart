@@ -3,13 +3,21 @@ import 'package:flutter/material.dart';
 import '../db/database_helper.dart';
 import '../models/patient.dart';
 import '../services/auth_service.dart';
+import '../utils/app_log.dart';
+import '../widgets/error_retry_view.dart';
 import 'add_patient_screen.dart';
 import 'login_screen.dart';
 import 'patient_detail_screen.dart';
 import 'settings_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
+  const DashboardScreen({super.key, this.currentEmail, this.signOut});
+
+  /// The signed-in doctor's e-mail for the tooltip. Defaults to the Firebase user; injectable for tests.
+  final String? Function()? currentEmail;
+
+  /// Signs out. Defaults to Firebase sign-out; injectable for tests.
+  final Future<void> Function()? signOut;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -18,6 +26,7 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   List<Patient> _patients = [];
   bool _isLoading = true;
+  bool _loadFailed = false;
   String _query = '';
 
   @override
@@ -27,10 +36,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _loadPatients() async {
-    setState(() => _isLoading = true);
-    final patients = _query.isEmpty
-        ? await DatabaseHelper.instance.getAllPatients()
-        : await DatabaseHelper.instance.searchPatientsByName(_query);
+    setState(() {
+      _isLoading = true;
+      _loadFailed = false;
+    });
+    final List<Patient> patients;
+    try {
+      patients = _query.isEmpty
+          ? await DatabaseHelper.instance.getAllPatients()
+          : await DatabaseHelper.instance.searchPatientsByName(_query);
+    } catch (e, st) {
+      AppLog.w('load patient list', error: e, stack: st);
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _loadFailed = true;
+      });
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _patients = patients;
@@ -79,7 +102,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _signOut() async {
-    await AuthService.instance.signOut();
+    try {
+      await (widget.signOut ?? AuthService.instance.signOut)();
+    } catch (e, st) {
+      AppLog.w('sign out', error: e, stack: st);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not sign out. Please try again.')));
+      return;
+    }
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginScreen()),
@@ -89,7 +119,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final email = AuthService.instance.getCurrentUser()?.email ?? 'doctor';
+    final email = (widget.currentEmail != null ? widget.currentEmail!() : AuthService.instance.getCurrentUser()?.email) ?? 'doctor';
 
     return Scaffold(
       appBar: AppBar(
@@ -131,8 +161,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
-                : _patients.isEmpty
-                    ? const Center(child: Text('No patients yet. Tap + to add one.'))
+                : _loadFailed
+                    ? ErrorRetryView(message: 'Could not load the patient list. Please try again.', onRetry: _loadPatients)
+                    : _patients.isEmpty
+                    ? Center(
+                        child: Text(
+                          _query.isEmpty ? 'No patients yet. Tap + to add one.' : 'No patients match your search.',
+                          key: const Key('empty-patients'),
+                          textAlign: TextAlign.center,
+                        ),
+                      )
                     : ListView.builder(
                         padding: const EdgeInsets.only(top: 8, bottom: 80),
                         itemCount: _patients.length,

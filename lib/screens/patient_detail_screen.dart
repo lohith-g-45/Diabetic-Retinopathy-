@@ -11,6 +11,7 @@ import '../services/consent_gate.dart';
 import '../services/consent_service.dart';
 import '../utils/app_log.dart';
 import '../utils/date_format.dart';
+import '../widgets/error_retry_view.dart';
 import 'add_patient_screen.dart';
 import 'consent_screen.dart';
 import 'image_capture_screen.dart';
@@ -224,19 +225,35 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
     if (!mounted) return;
 
     setState(() => _isDeleting = true);
-    await DatabaseHelper.instance.deletePatient(_patient.id!);
+    try {
+      await DatabaseHelper.instance.deletePatient(_patient.id!);
+    } catch (e, st) {
+      AppLog.w('delete patient', error: e, stack: st);
+      if (!mounted) return;
+      setState(() => _isDeleting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not delete the patient. Nothing was changed. Please try again.')),
+      );
+      return;
+    }
 
     if (!mounted) return;
     Navigator.of(context).pop('deleted');
   }
 
   Future<_VisitExtras> _loadVisitExtras(int visitId) async {
-    final images = await DatabaseHelper.instance.getImagesForVisit(visitId);
-    Diagnosis? diagnosis;
-    if (images.isNotEmpty && images.first.id != null) {
-      diagnosis = await DatabaseHelper.instance.getDiagnosisForImage(images.first.id!);
+    try {
+      final images = await DatabaseHelper.instance.getImagesForVisit(visitId);
+      Diagnosis? diagnosis;
+      if (images.isNotEmpty && images.first.id != null) {
+        diagnosis = await DatabaseHelper.instance.getDiagnosisForImage(images.first.id!);
+      }
+      return (images: images, diagnosis: diagnosis);
+    } catch (e, st) {
+      // one visit's photo/result failing to load must not break the whole list: show the visit without them
+      AppLog.w('load visit photo and result', error: e, stack: st);
+      return (images: const <ImageRecord>[], diagnosis: null);
     }
-    return (images: images, diagnosis: diagnosis);
   }
 
   @override
@@ -269,8 +286,10 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
             ),
         ],
       ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      // One scrolling page (profile, consent, visit history): with big text the fixed cards would otherwise
+      // leave no room for the list.
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 88), // room for the "New Visit" button
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
@@ -302,18 +321,29 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          Expanded(
-            child: FutureBuilder<List<Visit>>(
+          FutureBuilder<List<Visit>>(
               future: _visitsFuture,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
+                  return const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()));
+                }
+                if (snapshot.hasError) {
+                  AppLog.w('load visit list', error: snapshot.error);
+                  return ErrorRetryView(
+                    message: 'Could not load the visits. Please try again.',
+                    onRetry: () => setState(_loadVisits),
+                  );
                 }
                 final visits = snapshot.data ?? [];
                 if (visits.isEmpty) {
-                  return const Center(child: Text('No visits recorded yet.'));
+                  return const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Center(child: Text('No visits recorded yet.', textAlign: TextAlign.center)),
+                  );
                 }
                 return ListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
                   itemCount: visits.length,
                   itemBuilder: (context, index) {
                     final visit = visits[index];
@@ -380,7 +410,6 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
                 );
               },
             ),
-          ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
