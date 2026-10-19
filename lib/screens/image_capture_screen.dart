@@ -60,6 +60,7 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
     // Leaving without saving: do not leave the picked photo in the cache.
     final leftover = _pickedFile;
     if (!_saved && leftover != null) unawaited(_service.discardPickedFile(leftover.path));
+    unawaited(_service.sweepCache()); // and any other picker leftover
     super.dispose();
   }
 

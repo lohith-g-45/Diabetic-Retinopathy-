@@ -8,6 +8,7 @@ import '../db/database_helper.dart';
 import '../models/diagnosis.dart';
 import '../models/visit.dart';
 import '../utils/app_log.dart';
+import 'cache_sweeper.dart';
 import 'dr_inference_service.dart';
 import 'online_grading_service.dart';
 
@@ -197,9 +198,11 @@ class VisitSaveService {
     Future<DrPrediction> Function(String photoPath)? predict,
     Future<bool> Function(int imageId, String photoPath)? startOnlineGrading,
     PickerCacheCleaner? pickerCleaner,
+    CacheSweeper? sweeper,
     Future<void> Function(String path)? deleteFile,
     DateTime Function()? clock,
-  })  : _store = store ?? const DatabaseVisitStore(),
+  })  : _sweeper = sweeper ?? CacheSweeper.instance,
+        _store = store ?? const DatabaseVisitStore(),
         _copyPhoto = copyPhoto ?? copyPhotoToAppStorage,
         _predict = predict ?? ((path) => DrInferenceService.instance.predict(path)),
         _startOnlineGrading = startOnlineGrading ?? _defaultStartOnlineGrading,
@@ -214,6 +217,7 @@ class VisitSaveService {
   final Future<DrPrediction> Function(String photoPath) _predict;
   final Future<bool> Function(int imageId, String photoPath) _startOnlineGrading;
   final PickerCacheCleaner _cleaner;
+  final CacheSweeper _sweeper;
   final Future<void> Function(String path) _deleteFile;
   final DateTime Function() _clock;
 
@@ -235,6 +239,9 @@ class VisitSaveService {
   /// Removes the picker's temporary copy of [pickedPath] (see
   /// [PickerCacheCleaner]). Never throws.
   Future<void> discardPickedFile(String pickedPath) => _cleaner.discard(pickedPath);
+
+  /// Sweeps every image_picker leftover out of the cache (see [CacheSweeper]). Never throws.
+  Future<SweepResult> sweepCache() => _sweeper.sweep();
 
   /// [pickedPath] is the file image_picker returned. On success it is deleted
   /// from the picker cache (it has been copied). On failure it is KEPT so the
@@ -276,8 +283,10 @@ class VisitSaveService {
       return const VisitSaveResult.failed();
     }
 
-    // The photo is safely copied: the picker's temporary copy is no longer needed.
+    // The photo is safely copied: the picker's temporary copy is no longer needed,
+    // and neither is anything else image_picker left in the cache.
     await _cleaner.discard(pickedPath);
+    await _sweeper.sweep();
 
     onAnalysisStarted?.call();
     final outcome = await _analyse(ids.imageId, savedPath);
