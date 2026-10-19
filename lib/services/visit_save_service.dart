@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
@@ -11,6 +12,7 @@ import '../utils/app_log.dart';
 import 'cache_sweeper.dart';
 import 'dr_inference_service.dart';
 import 'online_grading_service.dart';
+import 'sync_service.dart';
 
 /// Shown when saving a visit failed. Nothing was stored.
 const String kSaveFailedMessage = 'Could not save this visit. Nothing was stored. Please try again.';
@@ -199,9 +201,11 @@ class VisitSaveService {
     Future<bool> Function(int imageId, String photoPath)? startOnlineGrading,
     PickerCacheCleaner? pickerCleaner,
     CacheSweeper? sweeper,
+    Future<void> Function(int imageId)? afterResultSaved,
     Future<void> Function(String path)? deleteFile,
     DateTime Function()? clock,
   })  : _sweeper = sweeper ?? CacheSweeper.instance,
+        _afterResultSaved = afterResultSaved ?? ((imageId) => SyncService.instance.queueForImage(imageId)),
         _store = store ?? const DatabaseVisitStore(),
         _copyPhoto = copyPhoto ?? copyPhotoToAppStorage,
         _predict = predict ?? ((path) => DrInferenceService.instance.predict(path)),
@@ -218,6 +222,10 @@ class VisitSaveService {
   final Future<bool> Function(int imageId, String photoPath) _startOnlineGrading;
   final PickerCacheCleaner _cleaner;
   final CacheSweeper _sweeper;
+
+  /// Called once the on-device result is stored. Queues it for sharing if (and only if) sharing is
+  /// switched on and the patient's consent covers it; the default does exactly that.
+  final Future<void> Function(int imageId) _afterResultSaved;
   final Future<void> Function(String path) _deleteFile;
   final DateTime Function() _clock;
 
@@ -329,6 +337,12 @@ class VisitSaveService {
     } catch (e, st) {
       AppLog.w('analyse photo', error: e, stack: st);
       return const AnalysisOutcome(failed: true, onlineGradingStarted: false);
+    }
+
+    try {
+      unawaited(_afterResultSaved(imageId));
+    } catch (e) {
+      AppLog.w('queue result for sharing', error: e);
     }
 
     var onlineStarted = false;

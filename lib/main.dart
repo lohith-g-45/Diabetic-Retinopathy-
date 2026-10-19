@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'firebase_options.dart';
 import 'screens/splash_screen.dart';
 import 'services/cache_sweeper.dart';
+import 'services/sync_service.dart';
 import 'theme/app_theme.dart';
 
 void main() async {
@@ -13,6 +14,8 @@ void main() async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   // Patient photos that image_picker left in the cache during an earlier run.
   unawaited(CacheSweeper.instance.sweep());
+  // Sharing is off by default; if the doctor switched it on, send what is waiting (never blocks start-up).
+  unawaited(SyncService.instance.run());
   runApp(const MyApp());
 }
 

@@ -7,6 +7,7 @@ import '../config/online_config.dart';
 import '../db/database_helper.dart';
 import 'consent_gate.dart';
 import 'online_grading_client.dart';
+import 'sync_service.dart';
 import 'upload_copy_builder.dart';
 
 /// Why online grading did not produce a result for an image.
@@ -174,7 +175,9 @@ class OnlineGradingService implements OnlineGradingSettings, OnlineGradingStatus
     DatabaseHelper? database,
     DateTime Function()? clock,
     Future<ConsentStatus?> Function(int imageId)? consentLookup,
+    Future<void> Function(int imageId)? afterResultSaved,
   })  : _client = client ?? OnlineGradingClient(),
+        _afterResultSaved = afterResultSaved ?? ((imageId) => SyncService.instance.queueForImage(imageId)),
         _copyBuilder = copyBuilder ?? UploadCopyBuilder.build,
         _hint = connectivityHint ?? ConnectivityHint(),
         _db = database ?? DatabaseHelper.instance,
@@ -201,6 +204,9 @@ class OnlineGradingService implements OnlineGradingSettings, OnlineGradingStatus
   /// This is the gate that decides whether a photo may leave the phone, and it
   /// lives here (not in the UI) so that no screen can bypass it.
   final Future<ConsentStatus?> Function(int imageId) _consentLookup;
+
+  /// Called once the online result is stored, so the shared copy of the result is refreshed.
+  final Future<void> Function(int imageId) _afterResultSaved;
 
   final Map<int, ValueNotifier<OnlineGradingState>> _states = {};
 
@@ -398,6 +404,11 @@ class OnlineGradingService implements OnlineGradingSettings, OnlineGradingStatus
         return;
       }
       _set(imageId, OnlineGradingState.done(result, startedAt: startedAt));
+      try {
+        unawaited(_afterResultSaved(imageId));
+      } catch (_) {
+        // sharing is optional and must never affect the result that was just saved
+      }
     } catch (_) {
       _set(imageId, OnlineGradingState.failed(OnlineFailure.saveFailed, startedAt: startedAt));
     }
