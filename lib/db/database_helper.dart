@@ -1,12 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/diagnosis.dart';
 import '../models/image_record.dart';
 import '../models/patient.dart';
+import '../models/sync_outbox_row.dart';
 import '../models/visit.dart';
 
 class DatabaseHelper {
@@ -56,7 +59,9 @@ class DatabaseHelper {
   ///      app_settings key/value table (online grading switch)
   ///  3 - patients gain consent_given (NOT NULL DEFAULT 0), consent_at,
   ///      consent_version, consent_recorded_by, consent_withdrawn_at
-  static const int schemaVersion = 3;
+  ///  4 - patients gain sync_pid (a random pseudonymous id, created on first use);
+  ///      new sync_outbox table (de-identified records waiting for the study server)
+  static const int schemaVersion = 4;
 
   /// Upgrades an existing database in place. Existing rows are kept: the new
   /// diagnoses columns are nullable and start out NULL.
@@ -76,6 +81,32 @@ class DatabaseHelper {
       await db.execute('ALTER TABLE patients ADD COLUMN consent_recorded_by TEXT');
       await db.execute('ALTER TABLE patients ADD COLUMN consent_withdrawn_at TEXT');
     }
+    if (oldVersion < 4) {
+      // Additive only: existing patients keep every value; sync_pid starts out NULL.
+      await db.execute('ALTER TABLE patients ADD COLUMN sync_pid TEXT');
+      await _createOutboxTable(db);
+    }
+  }
+
+  Future<void> _createOutboxTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sync_outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        record_type TEXT NOT NULL,
+        record_id INTEGER NOT NULL,
+        patient_id INTEGER NOT NULL,
+        image_id INTEGER NOT NULL,
+        payload TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'synced', 'failed')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        synced_at TEXT,
+        UNIQUE (record_type, record_id),
+        UNIQUE (record_type, image_id)
+      )
+    ''');
   }
 
   Future<void> _createSettingsTable(Database db) async {
@@ -100,7 +131,8 @@ class DatabaseHelper {
         consent_at TEXT,
         consent_version TEXT,
         consent_recorded_by TEXT,
-        consent_withdrawn_at TEXT
+        consent_withdrawn_at TEXT,
+        sync_pid TEXT
       )
     ''');
 
@@ -141,6 +173,7 @@ class DatabaseHelper {
     ''');
 
     await _createSettingsTable(db);
+    await _createOutboxTable(db);
   }
 
   // ---- Patient ----
@@ -193,12 +226,21 @@ class DatabaseHelper {
   /// result is touched. Returns the number of rows updated.
   Future<int> withdrawPatientConsent(int patientId, {required String at}) async {
     final db = await database;
-    return db.update(
-      'patients',
-      {'consent_given': 0, 'consent_withdrawn_at': at},
-      where: 'id = ?',
-      whereArgs: [patientId],
-    );
+    return db.transaction((txn) async {
+      final updated = await txn.update(
+        'patients',
+        {'consent_given': 0, 'consent_withdrawn_at': at},
+        where: 'id = ?',
+        whereArgs: [patientId],
+      );
+      // Anything not yet sent for this patient must never be sent now.
+      await txn.delete(
+        'sync_outbox',
+        where: 'patient_id = ? AND status != ?',
+        whereArgs: [patientId, OutboxStatus.synced],
+      );
+      return updated;
+    });
   }
 
   /// The patient an image belongs to (image -> visit -> patient), or null.
@@ -233,6 +275,7 @@ class DatabaseHelper {
       for (final visitMap in visits) {
         await _deleteVisitWithinTxn(txn, visitMap['id'] as int, imagePaths);
       }
+      await txn.delete('sync_outbox', where: 'patient_id = ?', whereArgs: [patientId]);
       await txn.delete('patients', where: 'id = ?', whereArgs: [patientId]);
     });
 
@@ -313,6 +356,7 @@ class DatabaseHelper {
       final imageId = imageMap['id'] as int;
       imagePaths.add(imageMap['local_file_path'] as String);
       await txn.delete('diagnoses', where: 'image_id = ?', whereArgs: [imageId]);
+      await txn.delete('sync_outbox', where: 'image_id = ?', whereArgs: [imageId]);
     }
     await txn.delete('images', where: 'visit_id = ?', whereArgs: [visitId]);
     await txn.delete('visits', where: 'id = ?', whereArgs: [visitId]);
@@ -409,6 +453,207 @@ class DatabaseHelper {
       where: 'image_id = ?',
       whereArgs: [imageId],
     );
+  }
+
+  // ---- Sync: pseudonym and outbox ----
+
+  /// Replaced by tests to make ids predictable. Production uses a secure random source.
+  @visibleForTesting
+  static Random idRandom = Random.secure();
+
+  /// A random positive integer below 2^52 (the server's record_id).
+  static int newRandomRecordId() {
+    while (true) {
+      final id = (idRandom.nextInt(1 << 20) << 32) | idRandom.nextInt(1 << 32);
+      if (id > 0) return id;
+    }
+  }
+
+  /// The patient's pseudonymous id for sharing: 32 random hex characters, created the
+  /// first time it is needed and never changed. Not derived from the name, phone or any
+  /// other field. Null if the patient does not exist.
+  Future<String?> ensureSyncPid(int patientId) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query('patients', columns: ['sync_pid'], where: 'id = ?', whereArgs: [patientId]);
+      if (rows.isEmpty) return null;
+      final existing = rows.first['sync_pid'] as String?;
+      if (existing != null && existing.isNotEmpty) return existing;
+      final bytes = List<int>.generate(16, (_) => idRandom.nextInt(256));
+      final pid = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      await txn.update('patients', {'sync_pid': pid}, where: 'id = ?', whereArgs: [patientId]);
+      return pid;
+    });
+  }
+
+  /// Creates the outbox row for [imageId] or, if there already is one, refreshes its
+  /// payload and puts it back to pending (so a later change, for example the online
+  /// result arriving, is sent again under the SAME record_id). Returns the row.
+  Future<OutboxRow> upsertOutbox({
+    required String recordType,
+    required int patientId,
+    required int imageId,
+    required String payloadJson,
+    required String now,
+  }) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final existing = await txn.query(
+        'sync_outbox',
+        where: 'record_type = ? AND image_id = ?',
+        whereArgs: [recordType, imageId],
+      );
+      if (existing.isNotEmpty) {
+        final id = existing.first['id'] as int;
+        await txn.update(
+          'sync_outbox',
+          {
+            'payload': payloadJson,
+            'status': OutboxStatus.pending,
+            'attempts': 0,
+            'next_attempt_at': null,
+            'last_error': null,
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        return OutboxRow.fromMap((await txn.query('sync_outbox', where: 'id = ?', whereArgs: [id])).first);
+      }
+      // a record_id nobody has used in this table before
+      int recordId;
+      do {
+        recordId = newRandomRecordId();
+      } while ((await txn.query('sync_outbox', columns: ['id'], where: 'record_type = ? AND record_id = ?', whereArgs: [recordType, recordId])).isNotEmpty);
+      final id = await txn.insert('sync_outbox', {
+        'record_type': recordType,
+        'record_id': recordId,
+        'patient_id': patientId,
+        'image_id': imageId,
+        'payload': payloadJson,
+        'status': OutboxStatus.pending,
+        'attempts': 0,
+        'created_at': now,
+      });
+      return OutboxRow.fromMap((await txn.query('sync_outbox', where: 'id = ?', whereArgs: [id])).first);
+    });
+  }
+
+  /// Pending rows that may be tried now (no retry time, or the time has come), oldest first.
+  Future<List<OutboxRow>> dueOutbox({required String now, int limit = 20}) async {
+    final db = await database;
+    final rows = await db.query(
+      'sync_outbox',
+      where: 'status = ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)',
+      whereArgs: [OutboxStatus.pending, now],
+      orderBy: 'id',
+      limit: limit,
+    );
+    return rows.map(OutboxRow.fromMap).toList();
+  }
+
+  Future<List<OutboxRow>> allOutbox() async {
+    final db = await database;
+    return (await db.query('sync_outbox', orderBy: 'id')).map(OutboxRow.fromMap).toList();
+  }
+
+  Future<void> markOutboxSynced(List<int> ids, {required String now}) async {
+    if (ids.isEmpty) return;
+    final db = await database;
+    await db.update(
+      'sync_outbox',
+      {'status': OutboxStatus.synced, 'synced_at': now, 'last_error': null, 'next_attempt_at': null},
+      where: 'id IN (${List.filled(ids.length, '?').join(',')})',
+      whereArgs: ids,
+    );
+  }
+
+  /// One more failed attempt: stays pending until [maxAttempts], then becomes failed.
+  Future<void> markOutboxAttemptFailed(
+    List<int> ids, {
+    required String errorCode,
+    required String nextAttemptAt,
+    required int maxAttempts,
+  }) async {
+    if (ids.isEmpty) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      for (final id in ids) {
+        final row = (await txn.query('sync_outbox', columns: ['attempts'], where: 'id = ?', whereArgs: [id])).firstOrNull;
+        if (row == null) continue;
+        final attempts = (row['attempts'] as int) + 1;
+        final giveUp = attempts >= maxAttempts;
+        await txn.update(
+          'sync_outbox',
+          {
+            'attempts': attempts,
+            'last_error': errorCode,
+            'status': giveUp ? OutboxStatus.failed : OutboxStatus.pending,
+            'next_attempt_at': giveUp ? null : nextAttemptAt,
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+    });
+  }
+
+  /// The server will never accept this record: failed, no retry until the user asks.
+  Future<void> markOutboxFailed(int id, {required String errorCode}) async {
+    final db = await database;
+    await db.update(
+      'sync_outbox',
+      {'status': OutboxStatus.failed, 'last_error': errorCode, 'next_attempt_at': null},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// "Sync now": failed rows get another chance, and waiting rows are due immediately.
+  Future<void> retryOutboxNow() async {
+    final db = await database;
+    await db.update(
+      'sync_outbox',
+      {'status': OutboxStatus.pending, 'attempts': 0, 'next_attempt_at': null},
+      where: 'status != ?',
+      whereArgs: [OutboxStatus.synced],
+    );
+  }
+
+  Future<void> deleteOutboxRow(int id) async {
+    final db = await database;
+    await db.delete('sync_outbox', where: 'id = ?', whereArgs: [id]);
+  }
+
+  /// {pending, synced, failed} -> count.
+  Future<Map<String, int>> outboxCounts() async {
+    final db = await database;
+    final rows = await db.rawQuery('SELECT status, COUNT(*) AS c FROM sync_outbox GROUP BY status');
+    final counts = {OutboxStatus.pending: 0, OutboxStatus.synced: 0, OutboxStatus.failed: 0};
+    for (final r in rows) {
+      counts[r['status'] as String] = r['c'] as int;
+    }
+    return counts;
+  }
+
+  /// Everything a payload is built from, for one image: patient, visit, image, diagnosis.
+  /// Null if any link is missing.
+  Future<Map<String, Object?>?> syncSourceForImage(int imageId) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT p.id AS patient_id, p.age AS age, p.gender AS gender, p.consent_given AS consent_given, '
+      'p.consent_version AS consent_version, p.consent_withdrawn_at AS consent_withdrawn_at, '
+      'v.visit_date AS visit_date, v.eye_side AS eye_side, '
+      'd.prediction AS prediction, d.confidence AS confidence, d.model_version AS model_version, '
+      'd.detailed_grade AS detailed_grade, d.class_probabilities AS class_probabilities, '
+      'd.online_model_version AS online_model_version '
+      'FROM images i '
+      'JOIN visits v ON v.id = i.visit_id '
+      'JOIN patients p ON p.id = v.patient_id '
+      'JOIN diagnoses d ON d.image_id = i.id '
+      'WHERE i.id = ?',
+      [imageId],
+    );
+    return rows.isEmpty ? null : rows.first;
   }
 
   // ---- Whole-database operations ----
