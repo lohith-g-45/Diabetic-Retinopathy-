@@ -33,7 +33,9 @@ void main() {
 
     expect(find.text('Settings'), findsOneWidget);
     expect(find.text('Online detailed grading'), findsOneWidget);
-    final tile = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
+    final tile = tester.widget<SwitchListTile>(find.byKey(const Key('online-grading-switch')));
     expect(tile.value, isFalse, reason: 'online grading must be off by default');
+    final share = tester.widget<SwitchListTile>(find.byKey(const Key('sync-switch')));
+    expect(share.value, isFalse, reason: 'sharing de-identified results must be off by default');
   });
 }

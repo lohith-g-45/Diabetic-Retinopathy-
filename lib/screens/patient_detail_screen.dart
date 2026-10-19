@@ -155,11 +155,32 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
             const SizedBox(height: 4),
             Text('On-device screening does not need consent.', style: muted),
             const SizedBox(height: 8),
+            if (given && !p.consentAllowsSharing) ...[
+              Text(
+                'This consent (text ${p.consentVersion ?? 'unknown'}) covers online grading but not sharing '
+                'de-identified results. Record consent again to cover sharing.',
+                key: const Key('consent-old-version-note'),
+                style: muted,
+              ),
+              const SizedBox(height: 8),
+            ],
             if (given)
-              OutlinedButton(
-                key: const Key('consent-withdraw-button'),
-                onPressed: _confirmWithdrawConsent,
-                child: const Text('Withdraw consent'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton(
+                    key: const Key('consent-withdraw-button'),
+                    onPressed: _confirmWithdrawConsent,
+                    child: const Text('Withdraw consent'),
+                  ),
+                  if (!p.consentAllowsSharing)
+                    FilledButton.tonal(
+                      key: const Key('consent-rerecord-button'),
+                      onPressed: _recordConsent,
+                      child: const Text('Record consent again'),
+                    ),
+                ],
               )
             else
               FilledButton.tonal(

@@ -1,20 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../config/online_config.dart';
 import '../services/data_wipe_service.dart';
 import '../services/online_grading_service.dart';
+import '../services/sync_service.dart';
 import '../utils/app_log.dart';
 import 'about_screen.dart';
 
 /// App settings. Currently one section: online detailed grading.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, this.settings, this.dataWipe});
+  const SettingsScreen({super.key, this.settings, this.dataWipe, this.sync});
 
   /// Defaults to [OnlineGradingService.instance]; injectable for tests.
   final OnlineGradingSettings? settings;
 
   /// Defaults to [DataWipeService.instance]; injectable for tests.
   final DataWipeService? dataWipe;
+
+  /// Defaults to [SyncService.instance]; injectable for tests.
+  final SyncService? sync;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -28,10 +33,112 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _busy = false;
   bool _wiping = false;
 
+  SyncService get _sync => widget.sync ?? SyncService.instance;
+  SyncStatus? _syncStatus;
+  bool _syncBusy = false;
+
   @override
   void initState() {
     super.initState();
     _load();
+    _loadSync();
+  }
+
+  Future<void> _loadSync() async {
+    try {
+      final status = await _sync.status();
+      if (mounted) setState(() => _syncStatus = status);
+    } catch (e) {
+      AppLog.w('read sync status', error: e);
+    }
+  }
+
+  static String describeSyncStatus(SyncStatus s) {
+    final last = s.lastSuccessAt == null
+        ? 'never'
+        : (DateTime.tryParse(s.lastSuccessAt!) == null
+            ? s.lastSuccessAt!
+            : DateFormat('d MMM yyyy, HH:mm').format(DateTime.parse(s.lastSuccessAt!)));
+    return 'Last sync: $last. Waiting to be sent: ${s.pending}. Failed: ${s.failed}.';
+  }
+
+  Future<void> _onSyncToggle(bool wantOn) async {
+    if (_syncBusy) return;
+    try {
+      if (wantOn) {
+        // the notice comes first: nothing is "busy" while the user reads it
+        final agreed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            key: const Key('sync-notice'),
+            icon: const Icon(Icons.share_outlined, size: 36),
+            title: const Text('Share de-identified results?'),
+            content: const Text(
+              'For each patient whose consent covers it (consent text v2 or later), a copy of each new result is '
+              'sent to a study server.\n\n'
+              'Sent: a random code instead of the name, the age as a 5-year range, sex, the month of the visit, '
+              'which eye, the on-device result and the online result.\n\n'
+              'Never sent: name, phone number, photograph, exact dates, notes.\n\n'
+              'Results already sent cannot be recalled. You can switch this off at any time.',
+            ),
+            actions: [
+              TextButton(
+                key: const Key('sync-notice-cancel'),
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const Key('sync-notice-accept'),
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('I understand, turn on'),
+              ),
+            ],
+          ),
+        );
+        if (agreed != true) return;
+      }
+      setState(() => _syncBusy = true);
+      await _sync.setEnabled(wantOn);
+      await _loadSync();
+    } catch (e, st) {
+      AppLog.w('change sharing switch', error: e, stack: st);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save the setting. Please try again.')),
+      );
+    } finally {
+      if (mounted) setState(() => _syncBusy = false);
+    }
+  }
+
+  Future<void> _syncNow() async {
+    if (_syncBusy) return;
+    setState(() => _syncBusy = true);
+    String message;
+    try {
+      final result = await _sync.run(manual: true);
+      switch (result.outcome) {
+        case SyncOutcome.sent:
+          message = 'Sent ${result.sent} record(s).';
+        case SyncOutcome.nothingToSend:
+          message = 'Nothing to send.';
+        case SyncOutcome.willRetry:
+          message = 'Could not reach the server. It will try again later.';
+        case SyncOutcome.unauthorized:
+          message = "The server did not accept this app's key.";
+        case SyncOutcome.notConfigured:
+          message = 'Sharing is not available in this build (no server key).';
+        case SyncOutcome.disabled:
+          message = 'Sharing is switched off.';
+      }
+    } catch (e, st) {
+      AppLog.w('sync now', error: e, stack: st);
+      message = 'Could not sync. Please try again.';
+    }
+    await _loadSync();
+    if (!mounted) return;
+    setState(() => _syncBusy = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _load() async {
@@ -171,6 +278,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     final configured = _settings.isConfigured;
+    final syncConfigured = _sync.isConfigured;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -203,6 +311,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
                   child: Text('Server: ${OnlineConfig.baseUrl}', style: muted),
+                ),
+                const Divider(height: 32),
+                SwitchListTile(
+                  key: const Key('sync-switch'),
+                  secondary: const Icon(Icons.share_outlined),
+                  title: const Text('Share de-identified results with the study server'),
+                  subtitle: const Text(
+                    'Off by default. Sends a copy of each new result, without name, phone number or photograph '
+                    '(age as a 5-year range, month of the visit only), for patients whose consent covers it. '
+                    'Needs internet; screening never waits for it.',
+                  ),
+                  value: _syncStatus?.enabled ?? false,
+                  onChanged: _syncBusy || !syncConfigured ? null : _onSyncToggle,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
+                  child: Text(
+                    !syncConfigured
+                        ? 'Sharing needs the server key, which is not set in this build.'
+                        : (_syncStatus == null ? 'Sync status: reading...' : describeSyncStatus(_syncStatus!)),
+                    key: const Key('sync-status'),
+                    style: muted,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const Key('sync-now'),
+                      onPressed: _syncBusy || !syncConfigured || !(_syncStatus?.enabled ?? false) ? null : _syncNow,
+                      icon: _syncBusy
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.sync),
+                      label: const Text('Sync now'),
+                    ),
+                  ),
                 ),
                 const Divider(height: 32),
                 ListTile(
