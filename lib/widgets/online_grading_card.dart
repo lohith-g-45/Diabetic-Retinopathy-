@@ -184,9 +184,11 @@ class OnlineGradingCardView extends StatelessWidget {
               children: [
                 Icon(Icons.cloud_outlined, size: 20, color: theme.colorScheme.primary),
                 const SizedBox(width: 8),
-                Text(
-                  'Detailed grading (online)',
-                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                Expanded(
+                  child: Text(
+                    'Detailed grading (online)',
+                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                  ),
                 ),
               ],
             ),
@@ -351,12 +353,14 @@ class OnlineGradingCardView extends StatelessWidget {
   Widget _bar(BuildContext context, String name, double p, bool isTop) {
     final theme = Theme.of(context);
     final value = p.clamp(0.0, 1.0);
+    // the label and percentage columns grow with the text size, so big text does not spill out of them
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: [
           SizedBox(
-            width: 104,
+            width: 104 * textScale,
             child: Text(
               name,
               style: TextStyle(fontWeight: isTop ? FontWeight.bold : FontWeight.normal),
@@ -375,7 +379,7 @@ class OnlineGradingCardView extends StatelessWidget {
             ),
           ),
           SizedBox(
-            width: 58,
+            width: 58 * textScale,
             child: Text(
               '${(value * 100).toStringAsFixed(1)}%',
               textAlign: TextAlign.right,
