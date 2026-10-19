@@ -69,22 +69,25 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
   Future<void> _pickImage({
     required ImageSource source,
     required String sourceValue,
-    required Permission permission,
+    Permission? permission,
   }) async {
     try {
-      final status = await (widget.requestPermission ?? (Permission p) => p.request())(permission);
-      if (!status.isGranted) {
-        if (!mounted) return;
-        final label = permission == Permission.camera ? 'Camera' : 'Photos';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('$label permission is required to add a photo.'),
-            action: status.isPermanentlyDenied
-                ? SnackBarAction(label: 'Settings', onPressed: openAppSettings)
-                : null,
-          ),
-        );
-        return;
+      // Only the camera needs a permission. The gallery uses Android's photo picker, which hands over just the
+      // chosen photo and needs none (so a doctor who refused "Photos" is never blocked).
+      if (permission != null) {
+        final status = await (widget.requestPermission ?? (Permission p) => p.request())(permission);
+        if (!status.isGranted) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('Camera permission is required to take a photo.'),
+              action: status.isPermanentlyDenied
+                  ? SnackBarAction(label: 'Settings', onPressed: openAppSettings)
+                  : null,
+            ),
+          );
+          return;
+        }
       }
 
       final picked = await (widget.pickImage ?? _defaultPick)(source);
@@ -232,7 +235,6 @@ class _ImageCaptureScreenState extends State<ImageCaptureScreen> {
                     onPressed: () => _pickImage(
                       source: ImageSource.gallery,
                       sourceValue: 'uploaded',
-                      permission: Permission.photos,
                     ),
                     icon: const Icon(Icons.photo_library),
                     label: const Text('Upload from Gallery'),

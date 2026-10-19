@@ -349,6 +349,87 @@ void main() {
     });
   });
 
+  group('permissions: only the camera asks', () {
+    testWidgets('the gallery never requests any permission and works', (tester) async {
+      final picked = pickerFile('p1');
+      final asked = <Permission>[];
+      await openScreen(
+        tester,
+        saveService: service(),
+        pickImage: (_) async => XFile(picked.path),
+        requestPermission: (permission) async {
+          asked.add(permission);
+          return PermissionStatus.denied; // even a phone that would deny everything must not block the gallery
+        },
+      );
+
+      await tester.tap(find.text('Upload from Gallery'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(asked, isEmpty);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('No image selected yet'), findsNothing, reason: 'the photo was taken over');
+    });
+
+    testWidgets('the camera asks for the camera permission, and goes ahead when it is granted', (tester) async {
+      final picked = pickerFile('p2');
+      final asked = <Permission>[];
+      await openScreen(
+        tester,
+        saveService: service(),
+        pickImage: (_) async => XFile(picked.path),
+        requestPermission: (permission) async {
+          asked.add(permission);
+          return PermissionStatus.granted;
+        },
+      );
+
+      await pickWithCamera(tester);
+
+      expect(asked, [Permission.camera]);
+      expect(find.text('No image selected yet'), findsNothing);
+    });
+
+    testWidgets('a denied camera permission: plain message, the picker is never opened, nothing is saved', (tester) async {
+      var pickerCalls = 0;
+      await openScreen(
+        tester,
+        saveService: service(),
+        pickImage: (_) async {
+          pickerCalls++;
+          return null;
+        },
+        requestPermission: (_) async => PermissionStatus.denied,
+      );
+
+      await tester.tap(find.text('Capture Photo'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Camera permission is required to take a photo.'), findsOneWidget);
+      expect(find.text('Settings'), findsNothing, reason: 'it can still be asked again, so no Settings shortcut yet');
+      expect(pickerCalls, 0);
+      expect(find.text('No image selected yet'), findsOneWidget);
+    });
+
+    testWidgets('a permanently denied camera permission offers a way to open the phone settings', (tester) async {
+      await openScreen(
+        tester,
+        saveService: service(),
+        pickImage: (_) async => null,
+        requestPermission: (_) async => PermissionStatus.permanentlyDenied,
+      );
+
+      await tester.tap(find.text('Capture Photo'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Camera permission is required to take a photo.'), findsOneWidget);
+      expect(find.text('Settings'), findsOneWidget);
+    });
+  });
+
   group('the picker cache copy does not pile up', () {
     testWidgets('leaving the screen without saving removes the picked photo', (tester) async {
       final picked = pickerFile('u7');

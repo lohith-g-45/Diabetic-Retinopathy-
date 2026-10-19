@@ -1,8 +1,20 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Permissions this app really uses: the internet (online grading, sharing, sign-in) and the camera.
+         Picking a photo from the gallery needs NO storage permission: image_picker uses Android's photo picker /
+         the system document picker, which hand over just the chosen photo. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.CAMERA"/>
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+
+    <!-- Removed on purpose. READ_MEDIA_IMAGES / READ_EXTERNAL_STORAGE were only for the old gallery "Photos"
+         request, which is gone. WRITE_EXTERNAL_STORAGE and READ_PHONE_STATE are not requested by this app: the
+         build adds them by itself ("IMPLIED") because the bundled litert-gpu-api library declares no target SDK.
+         Nothing in the app uses them. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove"/>
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" tools:node="remove"/>
+
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <application
